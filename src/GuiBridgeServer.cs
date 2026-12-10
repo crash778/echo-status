@@ -1889,18 +1889,18 @@ namespace DiscordLyricsStatus
 
             if (path == "/api/admin/overview" && method == "GET")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 return ForwardAdminResponse(await AuthGate.AdminOverviewAsync());
             }
 
             if (path == "/api/admin/invites" && method == "POST")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 return ForwardAdminResponse(await AuthGate.AdminCreateInviteAsync(
@@ -1910,9 +1910,9 @@ namespace DiscordLyricsStatus
 
             if (path == "/api/admin/invites/revoke" && method == "POST")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 return ForwardAdminResponse(await AuthGate.AdminRevokeInviteAsync(GetStr(body, "code")));
@@ -1920,9 +1920,9 @@ namespace DiscordLyricsStatus
 
             if (path == "/api/admin/users/update" && method == "POST")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 int targetUid = GetInt(body, "targetUid", -1);
@@ -1940,14 +1940,15 @@ namespace DiscordLyricsStatus
                     newUid,
                     GetStr(body, "newUsername"),
                     GetBool(body, "swapIfTaken", true),
-                    GetBool(body, "revokeHwid", false)));
+                    GetBool(body, "revokeHwid", false),
+                    GetStr(body, "newRole")));
             }
 
             if (path == "/api/admin/mail-settings" && method == "POST")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 return ForwardAdminResponse(await AuthGate.AdminUpdateMailSettingsAsync(body));
@@ -1955,9 +1956,9 @@ namespace DiscordLyricsStatus
 
             if (path == "/api/admin/mail-test" && method == "POST")
             {
-                if (!AuthGate.IsCurrentUserOwner())
+                if (!AuthGate.IsCurrentUserDev())
                 {
-                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso exclusivo ao Dono (UID 0)." } });
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 return ForwardAdminResponse(await AuthGate.AdminSendTestEmailAsync(GetStr(body, "to")));
@@ -2258,7 +2259,7 @@ namespace DiscordLyricsStatus
                 { "isDevBuild", AuthGate.IsDevBuildActive },
                 { "buildChannel", AuthGate.IsDevBuildActive ? "DEV" : AppBuildVariant.ChannelLabel },
                 { "isRootOwner", AuthGate.IsCurrentUserOwner() },
-                { "hasDevAccess", AuthGate.IsCurrentUserOwner() },
+                { "hasDevAccess", AuthGate.IsCurrentUserDev() },
                 { "authServerUrl", AuthGate.GetServerUrl() },
                 { "hwidPreview", ShortHwid(HardwareId.ComputeFingerprint()) },
                 { "currentUser", SerializeAuthUser(AuthGate.CurrentUser) },

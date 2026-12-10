@@ -11,7 +11,6 @@ import {
   Minus,
   Music2,
   RefreshCw,
-  Server,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -21,7 +20,6 @@ import { api } from '@/lib/api'
 import { localizeBackendText } from '@/lib/i18n'
 import { useEcho } from '@/context/EchoContext'
 import { LanguageSwitch } from '@/components/layout/LanguageSwitch'
-import type { AuthServerStatus } from '@/types/echo'
 
 type AuthMode = 'login' | 'register' | 'bootstrap-owner' | 'verify-code'
 
@@ -39,12 +37,7 @@ export function LoginGateScreen() {
 
   const [mode, setMode] = useState<AuthMode>('login')
   const [isDevBuild, setIsDevBuild] = useState(false)
-  const [serverStatus, setServerStatus] = useState<AuthServerStatus | null>(null)
-  const [hwidPreview, setHwidPreview] = useState('')
   const [ownerDiscord, setOwnerDiscord] = useState('crashvh.')
-  const [showServerBox, setShowServerBox] = useState(false)
-  const [serverUrlDraft, setServerUrlDraft] = useState('')
-  const [savingServer, setSavingServer] = useState(false)
 
   // Login fields
   const [loginInput, setLoginInput] = useState('')
@@ -79,14 +72,9 @@ export function LoginGateScreen() {
         if (devFlag) {
           setMode((cur) => (cur === 'register' ? 'login' : cur))
         }
-        if (res.data.serverStatus) {
-          setServerStatus(res.data.serverStatus)
-          setServerUrlDraft(res.data.serverStatus.serverUrl || '')
-          if (res.data.serverStatus.reachable && !res.data.serverStatus.hasOwner) {
-            setMode('bootstrap-owner')
-          }
+        if (res.data.serverStatus && res.data.serverStatus.reachable && !res.data.serverStatus.hasOwner) {
+          setMode('bootstrap-owner')
         }
-        if (res.data.hwidPreview) setHwidPreview(res.data.hwidPreview)
         if (res.data.ownerDiscord) setOwnerDiscord(res.data.ownerDiscord)
       }
     } catch {
@@ -103,27 +91,6 @@ export function LoginGateScreen() {
     const id = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000)
     return () => window.clearTimeout(id)
   }, [resendCooldown])
-
-  const saveServerUrl = async () => {
-    if (!serverUrlDraft.trim() || savingServer) return
-    setSavingServer(true)
-    setError(null)
-    try {
-      const res = await api.setAuthServerUrl(serverUrlDraft.trim())
-      if (res.ok && res.data.serverStatus) {
-        setServerStatus(res.data.serverStatus)
-        setServerUrlDraft(res.data.serverStatus.serverUrl || serverUrlDraft.trim())
-        if (res.data.serverStatus.reachable && !res.data.serverStatus.hasOwner) {
-          setMode('bootstrap-owner')
-        } else if (mode === 'bootstrap-owner' && res.data.serverStatus.hasOwner) {
-          setMode('login')
-        }
-        setShowServerBox(false)
-      }
-    } finally {
-      setSavingServer(false)
-    }
-  }
 
   const enterOtpStep = (challenge: PendingChallenge) => {
     setPending(challenge)
@@ -410,51 +377,6 @@ export function LoginGateScreen() {
                     ? 'Sign in with your account (Remember-Me binds to this PC HWID).'
                     : 'Entre na sua conta para liberar o EchoStatus.'}
           </p>
-        </div>
-
-        {/* Status do Servidor Auth + Editor Rápido */}
-        <div className="mb-4 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-[11px]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Server size={12} className={serverStatus?.reachable ? 'text-emerald-400' : 'text-amber-400'} />
-              <span className={serverStatus?.reachable ? 'text-emerald-300 font-medium' : 'text-amber-300 font-medium'}>
-                {serverStatus?.reachable
-                  ? isEn ? 'Auth Server Online' : 'Servidor Online'
-                  : isEn ? 'Auth Server Offline' : 'Servidor Offline'}
-              </span>
-              {hwidPreview && (
-                <span className="truncate font-mono-geist text-[10px] text-neutral-500">
-                  · HWID {hwidPreview}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowServerBox((v) => !v)}
-              className="shrink-0 text-[10px] font-semibold text-neutral-400 hover:text-white"
-            >
-              {showServerBox ? (isEn ? 'Close' : 'Fechar') : (isEn ? 'Server URL' : 'Servidor')}
-            </button>
-          </div>
-          {showServerBox && (
-            <div className="mt-2 flex items-center gap-1.5 pt-2 border-t border-white/10">
-              <input
-                type="text"
-                value={serverUrlDraft}
-                onChange={(e) => setServerUrlDraft(e.target.value)}
-                placeholder="http://127.0.0.1:47890"
-                className="h-8 flex-1 rounded-lg border border-white/10 bg-black/80 px-2.5 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
-              />
-              <button
-                type="button"
-                disabled={savingServer}
-                onClick={() => void saveServerUrl()}
-                className="h-8 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
-              >
-                {savingServer ? '...' : isEn ? 'Save' : 'Salvar'}
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Abas Entrar | Registrar (oculto na Build DEV exclusiva do Dono UID #0) */}

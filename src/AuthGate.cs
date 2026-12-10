@@ -174,6 +174,17 @@ namespace DiscordLyricsStatus
             }
         }
 
+        public static bool IsCurrentUserDev()
+        {
+            lock (_lock)
+            {
+                if (!_authenticated || _currentUser == null) return false;
+                if (_currentUser.Uid == 0 || _currentUser.IsOwner) return true;
+                string r = (_currentUser.Role ?? "").Trim().ToLowerInvariant();
+                return r == "dev" || r == "dono";
+            }
+        }
+
         public static bool IsValidInviteFormat(string invite)
         {
             string norm = (invite ?? "").Trim().ToLowerInvariant();
@@ -326,7 +337,7 @@ namespace DiscordLyricsStatus
             }
         }
 
-        internal static void AuthorizeForTests(int uid = 0, string username = "dono", string sessionToken = "test-session-token")
+        internal static void AuthorizeForTests(int uid = 0, string username = "dono", string sessionToken = "test-session-token", string role = null)
         {
             lock (_lock)
             {
@@ -340,7 +351,7 @@ namespace DiscordLyricsStatus
                     MaskedEmail = "te**@echo.local",
                     IsVerified = true,
                     IsOwner = uid == 0,
-                    Role = uid == 0 ? "dono" : "member",
+                    Role = !string.IsNullOrWhiteSpace(role) ? role.Trim().ToLowerInvariant() : (uid == 0 ? "dono" : "member"),
                     HasTrustedHwid = true,
                     TrustedHwidPreview = HardwareId.ComputeFingerprint().Substring(0, 10) + "...",
                 };
@@ -638,7 +649,7 @@ namespace DiscordLyricsStatus
                 new Dictionary<string, object> { { "code", (code ?? "").Trim().ToLowerInvariant() } });
         }
 
-        public static Task<AuthApiResponse> AdminUpdateUserAsync(int targetUid, int? newUid, string newUsername, bool swapIfTaken, bool revokeHwid)
+        public static async Task<AuthApiResponse> AdminUpdateUserAsync(int targetUid, int? newUid, string newUsername, bool swapIfTaken, bool revokeHwid, string newRole = null)
         {
             var body = new Dictionary<string, object>
             {
@@ -648,7 +659,20 @@ namespace DiscordLyricsStatus
             };
             if (newUid.HasValue && newUid.Value >= 0) body["newUid"] = newUid.Value;
             if (!string.IsNullOrWhiteSpace(newUsername)) body["newUsername"] = newUsername.Trim();
-            return SendOwnerAdminRequestAsync(HttpMethod.Post, "/v1/admin/users/update", body);
+            if (!string.IsNullOrWhiteSpace(newRole)) body["newRole"] = newRole.Trim().ToLowerInvariant();
+            AuthApiResponse res = await SendOwnerAdminRequestAsync(HttpMethod.Post, "/v1/admin/users/update", body);
+            if (res != null && res.Ok && res.Data != null && res.Data.ContainsKey("user"))
+            {
+                AuthUserInfo updated = ParseUser(res.Data["user"] as Dictionary<string, object>);
+                lock (_lock)
+                {
+                    if (updated != null && _currentUser != null && (_currentUser.Uid == targetUid || _currentUser.Uid == updated.Uid))
+                    {
+                        _currentUser = updated;
+                    }
+                }
+            }
+            return res;
         }
 
         public static Task<AuthApiResponse> AdminUpdateMailSettingsAsync(Dictionary<string, object> patch)
@@ -666,13 +690,13 @@ namespace DiscordLyricsStatus
 
         private static Task<AuthApiResponse> SendOwnerAdminRequestAsync(HttpMethod method, string path, Dictionary<string, object> body)
         {
-            if (!IsCurrentUserOwner())
+            if (!IsCurrentUserDev())
             {
                 return Task.FromResult(new AuthApiResponse
                 {
                     Ok = false,
                     StatusCode = 403,
-                    Error = "Acesso exclusivo ao Dono (UID 0)."
+                    Error = "Acesso restrito ao Dono (UID 0) ou cargo DEV."
                 });
             }
             return SendServerRequestAsync(method, path, body, CurrentSessionToken, HardwareId.ComputeFingerprint());
@@ -1078,7 +1102,8 @@ namespace DiscordLyricsStatus
                 string uidText = (_currentUser != null ? _currentUser.Uid : -1).ToString();
                 string uname = _currentUser != null ? (_currentUser.Username ?? "") : "";
                 bool isOwn = _currentUser != null && _currentUser.IsOwner;
-                string payload = expTicks.ToString() + ":" + uidText + ":" + (isOwn ? "1" : "0") + ":" + Convert.ToBase64String(Encoding.UTF8.GetBytes(uname)) + ":" + Convert.ToBase64String(nonce);
+                string urole = _currentUser != null ? (_currentUser.Role ?? (isOwn ? "dono" : "member")) : "member";
+                string payload = expTicks.ToString() + ":" + uidText + ":" + (isOwn ? "1" : "0") + ":" + Convert.ToBase64String(Encoding.UTF8.GetBytes(uname)) + ":" + Convert.ToBase64String(nonce) + ":" + Convert.ToBase64String(Encoding.UTF8.GetBytes(urole));
                 byte[] plain = Encoding.UTF8.GetBytes(payload);
                 byte[] cipher = ProtectedData.Protect(plain, TrustEntropy, DataProtectionScope.CurrentUser);
                 Array.Clear(plain, 0, plain.Length);
@@ -1118,11 +1143,17 @@ namespace DiscordLyricsStatus
                 int uid = 0;
                 bool isOwner = false;
                 string uname = "";
+                string urole = "member";
                 if (parts.Length >= 5)
                 {
                     int.TryParse(parts[1], out uid);
                     isOwner = parts[2] == "1";
                     try { uname = Encoding.UTF8.GetString(Convert.FromBase64String(parts[3])); } catch { }
+                    urole = isOwner ? "dono" : "member";
+                    if (parts.Length >= 6)
+                    {
+                        try { string decRole = Encoding.UTF8.GetString(Convert.FromBase64String(parts[5])); if (!string.IsNullOrWhiteSpace(decRole)) urole = decRole; } catch { }
+                    }
                 }
                 if (IsDevBuildActive && (uid != 0 || !isOwner))
                 {
@@ -1140,7 +1171,7 @@ namespace DiscordLyricsStatus
                             Uid = uid,
                             Username = uname,
                             IsOwner = isOwner,
-                            Role = isOwner ? "dono" : "member",
+                            Role = urole,
                             IsVerified = true,
                         };
                     }

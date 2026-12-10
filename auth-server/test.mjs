@@ -262,19 +262,70 @@ async function runTests() {
       )
       assert.equal(nonOwnerAdmin.status, 403)
 
-      // Dono (UID 0) troca Nome e faz Swap de UID (1 <-> 2)
+      // Dono (UID 0) troca Nome, Cargo (member -> staff -> dev) e faz Swap de UID (1 <-> 2)
       const updateRes = await reqJson(
         baseUrl,
         'POST',
         '/v1/admin/users/update',
-        { targetUid: 2, newUid: 1, newUsername: 'maria_vip', swapIfTaken: true },
+        { targetUid: 2, newUid: 1, newUsername: 'maria_vip', newRole: 'staff', swapIfTaken: true },
         { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
       )
       assert.equal(updateRes.status, 200)
       const maria = updateRes.data.users.find((u) => u.username === 'maria_vip')
       const joao = updateRes.data.users.find((u) => u.username === 'joao')
       assert.equal(maria.uid, 1)
+      assert.equal(maria.role, 'staff')
       assert.equal(joao.uid, 2)
+
+      // Cargo staff continua bloqueado no painel DEV; apenas dev ou UID 0 acessa
+      const staffDenied = await reqJson(
+        baseUrl,
+        'GET',
+        '/v1/admin/overview',
+        undefined,
+        { Authorization: `Bearer ${verify2.data.sessionToken}`, 'X-Echo-Hwid': hwidUser2 },
+      )
+      assert.equal(staffDenied.status, 403)
+
+      const promoteDev = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/update',
+        { targetUid: 1, newRole: 'dev' },
+        { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
+      )
+      assert.equal(promoteDev.status, 200)
+      assert.equal(promoteDev.data.user.role, 'dev')
+
+      const devAllowed = await reqJson(
+        baseUrl,
+        'GET',
+        '/v1/admin/overview',
+        undefined,
+        { Authorization: `Bearer ${verify2.data.sessionToken}`, 'X-Echo-Hwid': hwidUser2 },
+      )
+      assert.equal(devAllowed.status, 200)
+
+      // Usuario com cargo dev NAO pode alterar conta UID 0 (Dono)
+      const devTouchOwner = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/update',
+        { targetUid: 0, newUsername: 'hack' },
+        { Authorization: `Bearer ${verify2.data.sessionToken}`, 'X-Echo-Hwid': hwidUser2 },
+      )
+      assert.equal(devTouchOwner.status, 403)
+
+      // Rebaixar maria de volta para vip
+      const demoteRes = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/update',
+        { targetUid: 1, newRole: 'vip' },
+        { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
+      )
+      assert.equal(demoteRes.status, 200)
+      assert.equal(demoteRes.data.user.role, 'vip')
 
       // 4. Trava estrita DEV BUILD: apenas UID 0 (Dono) consegue entrar ou usar!
       const devUserLogin = await reqJson(baseUrl, 'POST', '/v1/auth/login', {

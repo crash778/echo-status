@@ -124,6 +124,7 @@ export const api = {
     targetUid: number
     newUid?: number | string
     newUsername?: string
+    newRole?: string
     swapIfTaken?: boolean
     revokeHwid?: boolean
   }) =>

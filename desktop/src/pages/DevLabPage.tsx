@@ -23,11 +23,47 @@ import type { AuthUserInfo, InviteRecord, MailConfigSummary } from '@/types/echo
 interface UserEditDraft {
   username: string
   uid: string
+  role: string
+}
+
+const ROLE_OPTIONS = [
+  { value: 'member', label: 'Membro' },
+  { value: 'vip', label: 'VIP' },
+  { value: 'staff', label: 'Staff' },
+  { value: 'adm', label: 'ADM' },
+  { value: 'dev', label: 'DEV' },
+]
+
+function roleBadgeStyle(role: string, isOwner: boolean): { label: string; cls: string } {
+  const norm = (role || '').toLowerCase()
+  if (isOwner || norm === 'dono') {
+    return { label: 'DONO', cls: 'bg-amber-400/20 text-amber-300 border border-amber-400/35' }
+  }
+  if (norm === 'dev') {
+    return { label: 'DEV', cls: 'bg-violet-500/20 text-violet-200 border border-violet-400/40' }
+  }
+  if (norm === 'adm') {
+    return { label: 'ADM', cls: 'bg-rose-500/20 text-rose-200 border border-rose-400/40' }
+  }
+  if (norm === 'staff') {
+    return { label: 'STAFF', cls: 'bg-sky-500/20 text-sky-200 border border-sky-400/40' }
+  }
+  if (norm === 'vip') {
+    return { label: 'VIP', cls: 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40' }
+  }
+  return { label: 'MEMBRO', cls: 'bg-white/10 text-neutral-300 border border-white/15' }
 }
 
 export function DevLabPage() {
-  const { state, lang, notify } = useEcho()
+  const { state, lang, notify, refreshState } = useEcho()
   const isEn = lang === 'en'
+  const myAuthRole = (state?.currentUser?.role || '').toLowerCase()
+  const actorIsRootOwner = Boolean(
+    state?.isRootOwner || state?.currentUser?.uid === 0 || state?.currentUser?.isOwner,
+  )
+  const canAccessDev = Boolean(
+    actorIsRootOwner || state?.hasDevAccess || myAuthRole === 'dev' || myAuthRole === 'dono',
+  )
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -65,12 +101,20 @@ export function DevLabPage() {
   const syncDraftsFromUsers = (list: AuthUserInfo[]) => {
     const nextDrafts: Record<number, UserEditDraft> = {}
     for (const u of list) {
-      nextDrafts[u.uid] = { username: u.username, uid: String(u.uid) }
+      nextDrafts[u.uid] = {
+        username: u.username,
+        uid: String(u.uid),
+        role: (u.role || (u.isOwner ? 'dono' : 'member')).toLowerCase(),
+      }
     }
     setDrafts(nextDrafts)
   }
 
   const loadOverview = useCallback(async () => {
+    if (!canAccessDev) {
+      setLoading(false)
+      return
+    }
     setError(null)
     try {
       const res = await api.getAdminOverview()
@@ -94,10 +138,10 @@ export function DevLabPage() {
         setTplTitle(res.data.mail.template?.greetingTitle || '')
         setTplMessage(res.data.mail.template?.messageText || '')
       }
-    } finally {
+      } finally {
       setLoading(false)
     }
-  }, [isEn])
+  }, [canAccessDev, isEn])
 
   useEffect(() => {
     void loadOverview()
@@ -173,15 +217,19 @@ export function DevLabPage() {
     }
     setBusyUid(targetUid)
     try {
+      const targetUser = users.find((x) => x.uid === targetUid)
+      const isTargetOwner = targetUid === 0 || Boolean(targetUser?.isOwner)
       const res = await api.updateAdminUser({
         targetUid,
         newUid: desiredUid,
         newUsername: cleanName,
+        ...(isTargetOwner ? {} : { newRole: draft.role }),
         swapIfTaken,
       })
       if (res.ok && res.data.users) {
         setUsers(res.data.users)
         syncDraftsFromUsers(res.data.users)
+        await refreshState()
         notify(isEn ? `Updated UID #${desiredUid} (${cleanName})!` : `Usuário atualizado: UID #${desiredUid} (${cleanName})!`, 'ok')
       } else {
         notify(res.data?.error || (isEn ? 'Failed to update user.' : 'Falha ao atualizar usuário.'), 'error')
@@ -258,6 +306,22 @@ export function DevLabPage() {
     }
   }
 
+  if (!canAccessDev) {
+    return (
+      <div className="echo-card rounded-2xl border-red-500/40 p-6 text-center space-y-2">
+        <ShieldAlert size={24} className="mx-auto text-red-400" />
+        <h1 className="text-base font-bold text-white">
+          {isEn ? 'DEV Panel Restricted' : 'Painel DEV Restrito'}
+        </h1>
+        <p className="text-xs text-neutral-400">
+          {isEn
+            ? 'Only the Owner (UID #0) or accounts with the DEV role can access this category.'
+            : 'Apenas o Dono (UID #0) ou contas com cargo DEV conseguem visualizar e usar esta categoria.'}
+        </p>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-5">
       {/* Cabeçalho DEV Admin */}
@@ -267,7 +331,7 @@ export function DevLabPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Code2 size={18} className="text-violet-400" />
               <h1 className="text-lg font-bold text-white">
-                {isEn ? 'DEV Panel · Users, UIDs & Invites' : 'Painel DEV · Usuários, UIDs & Invites'}
+                {isEn ? 'DEV Panel · Users, Roles, UIDs & Invites' : 'Painel DEV · Usuários, Cargos, UIDs & Invites'}
               </h1>
               <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-[10px] font-bold text-violet-200">
                 <Sparkles size={10} />
@@ -282,8 +346,8 @@ export function DevLabPage() {
             </div>
             <p className="mt-1 text-xs text-neutral-400">
               {isEn
-                ? 'Exclusive DEV Build panel: rename any user, change UID numbers sequentially or by swap, and generate 48-char invites.'
-                : 'Área exclusiva da build DEV: troque o nome e o UID de qualquer usuário, crie invites e controle a verificação por e-mail.'}
+                ? 'Exclusive to Owner (UID #0) and DEV role: rename users, assign roles, change UIDs, generate 48-char invites and manage email.'
+                : 'Visível apenas para Dono (UID #0) e cargo DEV: troque nomes, coloque cargos nas pessoas, mude UIDs, gere invites e configure e-mails.'}
             </p>
           </div>
 
@@ -328,7 +392,7 @@ export function DevLabPage() {
           <div className="flex items-center gap-2">
             <Users size={16} className="text-violet-400" />
             <h2 className="text-sm font-semibold text-white">
-              {isEn ? 'Users · Edit Name & UID' : 'Usuários · Trocar Nome e Trocar UID'}
+              {isEn ? 'Users · Edit Name, Role & UID' : 'Usuários · Trocar Nome, Cargo e UID'}
             </h2>
           </div>
 
@@ -358,9 +422,12 @@ export function DevLabPage() {
 
         <div className="space-y-2.5">
           {filteredUsers.map((u) => {
-            const draft = drafts[u.uid] || { username: u.username, uid: String(u.uid) }
+            const currentRole = (u.role || (u.isOwner ? 'dono' : 'member')).toLowerCase()
+            const draft = drafts[u.uid] || { username: u.username, uid: String(u.uid), role: currentRole }
             const isSaving = busyUid === u.uid
             const isOwner = u.uid === 0 || u.isOwner
+            const badge = roleBadgeStyle(currentRole, isOwner)
+            const roleSelectDisabled = isOwner || (!actorIsRootOwner && currentRole === 'dev')
             return (
               <div
                 key={u.uid}
@@ -383,11 +450,9 @@ export function DevLabPage() {
                     </span>
                     <span className="font-semibold text-white">{u.username}</span>
                     <span className="text-[11px] text-neutral-400">{u.email}</span>
-                    {isOwner && (
-                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                        DONO
-                      </span>
-                    )}
+                    <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${badge.cls}`}>
+                      {badge.label}
+                    </span>
                     {u.isVerified && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
                         Verificado
@@ -400,12 +465,13 @@ export function DevLabPage() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-end">
-                  <div className="sm:col-span-5">
+                  <div className="sm:col-span-4">
                     <label className="mb-1 block text-[10px] text-neutral-400">
                       {isEn ? 'Username' : 'Nome do usuário'}
                     </label>
                     <input
                       type="text"
+                      disabled={isOwner && !actorIsRootOwner}
                       value={draft.username}
                       onChange={(e) =>
                         setDrafts((prev) => ({
@@ -413,8 +479,37 @@ export function DevLabPage() {
                           [u.uid]: { ...draft, username: e.target.value },
                         }))
                       }
-                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2.5 text-xs text-white outline-none focus:border-violet-400/60"
+                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2.5 text-xs text-white outline-none focus:border-violet-400/60 disabled:opacity-50"
                     />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[10px] text-neutral-400">
+                      {isEn ? 'Role' : 'Cargo'}
+                    </label>
+                    <select
+                      disabled={roleSelectDisabled}
+                      value={isOwner ? 'dono' : draft.role}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [u.uid]: { ...draft, role: e.target.value },
+                        }))
+                      }
+                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2 text-xs text-white outline-none focus:border-violet-400/60 disabled:opacity-50"
+                    >
+                      {isOwner && <option value="dono">Dono (UID 0)</option>}
+                      {!isOwner &&
+                        ROLE_OPTIONS.map((opt) => (
+                          <option
+                            key={opt.value}
+                            value={opt.value}
+                            disabled={opt.value === 'dev' && !actorIsRootOwner}
+                          >
+                            {opt.label}
+                          </option>
+                        ))}
+                    </select>
                   </div>
 
                   <div className="sm:col-span-2">
@@ -434,15 +529,15 @@ export function DevLabPage() {
                     />
                   </div>
 
-                  <div className="sm:col-span-5 flex flex-wrap items-center gap-2">
+                  <div className="sm:col-span-4 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={isSaving}
+                      disabled={isSaving || (isOwner && !actorIsRootOwner)}
                       onClick={() => void handleSaveUser(u.uid)}
                       className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
                     >
                       <Save size={12} />
-                      <span>{isSaving ? '...' : isEn ? 'Save Name & UID' : 'Salvar Nome & UID'}</span>
+                      <span>{isSaving ? '...' : isEn ? 'Save' : 'Salvar'}</span>
                     </button>
                     {!isOwner && (
                       <button

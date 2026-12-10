@@ -36,12 +36,17 @@ export function MonitorPage() {
   const { state, lang, notify } = useEcho()
   const isEn = lang === 'en'
   const myRole = (state?.chat?.myRole || '').toLowerCase()
+  const authRole = (state?.currentUser?.role || '').toLowerCase()
   const canAccessStaff = Boolean(
     state?.isRootOwner ||
       state?.hasDevAccess ||
       myRole === 'dono' ||
       myRole === 'adm' ||
-      myRole === 'staff',
+      myRole === 'staff' ||
+      authRole === 'dono' ||
+      authRole === 'dev' ||
+      authRole === 'adm' ||
+      authRole === 'staff',
   )
 
   const [status, setStatus] = useState<CallMonitorStatus | null>(null)

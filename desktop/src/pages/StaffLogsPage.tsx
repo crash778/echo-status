@@ -27,14 +27,19 @@ export function StaffLogsPage() {
   const isEn = lang === 'en'
 
   const myRole = (state?.chat?.myRole || '').toLowerCase()
+  const authRole = (state?.currentUser?.role || '').toLowerCase()
   const isStaffOrHigher = Boolean(
     state?.isRootOwner ||
       state?.hasDevAccess ||
       myRole === 'dono' ||
       myRole === 'adm' ||
-      myRole === 'staff',
+      myRole === 'staff' ||
+      authRole === 'dono' ||
+      authRole === 'dev' ||
+      authRole === 'adm' ||
+      authRole === 'staff',
   )
-  const canClearAudit = Boolean(state?.isRootOwner || myRole === 'dono')
+  const canClearAudit = Boolean(state?.isRootOwner || myRole === 'dono' || authRole === 'dono')
 
   const [tab, setTab] = useState<'audit' | 'engine' | 'members'>('audit')
   const [search, setSearch] = useState('')

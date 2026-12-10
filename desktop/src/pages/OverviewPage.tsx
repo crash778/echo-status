@@ -124,46 +124,60 @@ export function OverviewPage() {
   const localizedLyricNote = localizeBackendText(state?.lyricSourceNote, lang)
   const localizedPauseNote = localizeBackendText(state?.pauseNote, lang)
   const myRole = (state?.chat?.myRole || '').toLowerCase()
-  const isStaff = Boolean(
+  const authRole = (state?.currentUser?.role || '').toLowerCase()
+  const canAccessDev = Boolean(
     state?.isRootOwner ||
       state?.hasDevAccess ||
+      state?.currentUser?.uid === 0 ||
+      state?.currentUser?.isOwner ||
+      authRole === 'dev' ||
+      authRole === 'dono',
+  )
+  const isStaff = Boolean(
+    canAccessDev ||
       myRole === 'dono' ||
       myRole === 'adm' ||
-      myRole === 'staff',
+      myRole === 'staff' ||
+      authRole === 'adm' ||
+      authRole === 'staff',
   )
 
   return (
     <div className="space-y-5">
       {/* Canal DEV / Staff Acesso Rápido no Topo */}
-      {(state?.isDevBuild || isStaff) && (
+      {(canAccessDev || isStaff) && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
-            state?.isDevBuild
+            canAccessDev
               ? 'border-violet-500/45 bg-violet-500/12'
               : 'border-amber-500/35 bg-amber-500/10'
           }`}
         >
           <div className="flex items-start gap-3">
-            {state?.isDevBuild ? (
+            {canAccessDev ? (
               <Code2 size={20} className="mt-0.5 shrink-0 text-violet-300" />
             ) : (
               <Shield size={20} className="mt-0.5 shrink-0 text-amber-300" />
             )}
             <div>
               <div className="text-sm font-bold text-white">
-                {state?.isDevBuild
+                {canAccessDev
                   ? lang === 'en'
-                    ? 'EchoStatus DEV Build v2.8.0 Active'
-                    : 'EchoStatus DEV Build v2.8.0 Ativo'
+                    ? state?.isDevBuild
+                      ? 'EchoStatus DEV Build v2.8.0 Active'
+                      : 'DEV Control Panel Unlocked'
+                    : state?.isDevBuild
+                      ? 'EchoStatus DEV Build v2.8.0 Ativo'
+                      : 'Categoria DEV Liberada'
                   : lang === 'en'
                     ? 'Staff Control & Logs Available'
                     : 'Categoria Staff & Logs Liberada'}
               </div>
               <p className="mt-0.5 text-xs text-neutral-300">
-                {state?.isDevBuild
+                {canAccessDev
                   ? lang === 'en'
-                    ? 'Exclusive DEV Panel (edit user names, change UIDs, generate 48-char invites) + Staff tools.'
-                    : 'Acesso direto ao Painel DEV (trocar nomes/UIDs e criar invites), Logs da Staff e Monitor de Calls.'
+                    ? 'Exclusive DEV Panel (edit names, assign roles, change UIDs, create invites) + Staff tools.'
+                    : 'Acesso direto ao Painel DEV (trocar nomes, colocar cargos, mudar UIDs e criar invites) + Logs da Staff.'
                   : lang === 'en'
                     ? 'Inspect moderation audit logs, engine logs and live Call Monitor.'
                     : 'Acesse todas as logs administrativas, erros do sistema e Monitor de Calls.'}
@@ -172,13 +186,13 @@ export function OverviewPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {state?.isDevBuild && (
+            {canAccessDev && (
               <Link
                 to="/dev-lab"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/60 bg-violet-500/25 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-500/35"
               >
                 <Code2 size={13} />
-                <span>Dev Lab</span>
+                <span>{lang === 'en' ? 'DEV Panel' : 'Painel DEV'}</span>
               </Link>
             )}
             <Link

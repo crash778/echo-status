@@ -46,12 +46,22 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const { state, lang, t, notify, refreshState } = useEcho()
 
   const myRole = (state?.chat?.myRole || '').toLowerCase()
-  const isStaffUser = Boolean(
+  const authRole = (state?.currentUser?.role || '').toLowerCase()
+  const canSeeDevCategory = Boolean(
     state?.isRootOwner ||
       state?.hasDevAccess ||
+      state?.currentUser?.uid === 0 ||
+      state?.currentUser?.isOwner ||
+      authRole === 'dev' ||
+      authRole === 'dono',
+  )
+  const isStaffUser = Boolean(
+    canSeeDevCategory ||
       myRole === 'dono' ||
       myRole === 'adm' ||
-      myRole === 'staff',
+      myRole === 'staff' ||
+      authRole === 'adm' ||
+      authRole === 'staff',
   )
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -65,17 +75,20 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const [switchingAccount, setSwitchingAccount] = useState<string | null>(null)
 
   const sections = [
-    ...(state?.isDevBuild
+    ...(canSeeDevCategory
       ? [
           {
             id: 'dev',
-            title: 'DEV BUILD',
+            title: 'DEV',
             items: [
               {
-                label: t.routes['/dev-lab'],
+                label: lang === 'en' ? 'DEV Panel' : 'Painel DEV',
                 href: '/dev-lab',
                 icon: Code2,
-                help: 'Recursos antecipados exclusivos do canal DEV',
+                help:
+                  lang === 'en'
+                    ? 'Exclusive DEV panel: manage names, roles, UIDs, invites and email verification'
+                    : 'Categoria exclusiva DEV: troque nomes, cargos, UIDs, gere invites e configure e-mails',
                 liveTag: 'DEV',
               },
             ],

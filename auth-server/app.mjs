@@ -331,6 +331,7 @@ export function createAuthHttpHandler({ store, persistMailConfig, updateConfig =
           targetUid: body.targetUid,
           newUid: body.newUid,
           newUsername: body.newUsername,
+          newRole: body.newRole,
           swapIfTaken: body.swapIfTaken !== false,
           revokeHwid: Boolean(body.revokeHwid),
         })

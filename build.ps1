@@ -1,5 +1,6 @@
 param(
-    [switch]$DevBuild
+    [switch]$DevBuild,
+    [string]$BundleDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,7 +89,7 @@ if (Test-Path -LiteralPath $bgSource) {
 $desktopLauncherSource = Join-Path $root 'launcher\DesktopLauncher.cs'
 if (Test-Path -LiteralPath $desktopLauncherSource) {
     $outLauncherExe = if ($DevBuild) { Join-Path $distDir 'EchoStatus-Dev.exe' } else { Join-Path $distDir 'EchoStatus.exe' }
-    $desktopBundleDir = if ($DevBuild) { Join-Path $distDir 'EchoStatusDevDesktop' } else { Join-Path $distDir 'EchoStatusDesktop' }
+    $desktopBundleDir = if (-not [string]::IsNullOrWhiteSpace($BundleDir)) { $BundleDir } elseif ($DevBuild) { Join-Path $distDir 'EchoStatusDevDesktop' } else { Join-Path $distDir 'EchoStatusDesktop' }
     $bundleZip = Join-Path $env:TEMP ("echostatus-bundle-" + [Guid]::NewGuid().ToString("N") + ".zip")
     $bundleVer = Join-Path $env:TEMP ("echostatus-bundle-" + [Guid]::NewGuid().ToString("N") + ".txt")
     $bundleAppVer = Join-Path $env:TEMP ("echostatus-appver-" + [Guid]::NewGuid().ToString("N") + ".txt")

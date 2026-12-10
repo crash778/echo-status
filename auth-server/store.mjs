@@ -22,6 +22,13 @@ const CODE_TTL_MS = 15 * 60 * 1000
 const RESEND_COOLDOWN_MS = 30 * 1000
 const MAX_CODE_ATTEMPTS = 5
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+const ASSIGNABLE_ROLES = new Set(['member', 'vip', 'staff', 'adm', 'dev'])
+
+function normalizeUserRole(rawRole) {
+  const clean = String(rawRole || '').trim().toLowerCase()
+  if (clean === 'membro') return 'member'
+  return clean
+}
 
 export class AuthStore {
   constructor({ dbPath, tokenSecret, mailer, storage = null }) {
@@ -805,8 +812,9 @@ export class AuthStore {
       return { error: { ok: false, status: 403, error: 'Sessão pertence a outro hardware.' } }
     }
     const user = this.data.users.find((u) => u.uid === session.uid)
-    if (!user || (user.uid !== 0 && !user.isOwner)) {
-      return { error: { ok: false, status: 403, error: 'Acesso restrito ao Dono (UID 0).' } }
+    const role = normalizeUserRole(user?.role || '')
+    if (!user || (user.uid !== 0 && !user.isOwner && role !== 'dev' && role !== 'dono')) {
+      return { error: { ok: false, status: 403, error: 'Acesso restrito ao Dono (UID 0) ou cargo DEV.' } }
     }
     return { user, session }
   }
@@ -891,6 +899,7 @@ export class AuthStore {
     targetUid,
     newUid,
     newUsername,
+    newRole,
     swapIfTaken = true,
     revokeHwid = false,
   }) {
@@ -905,6 +914,16 @@ export class AuthStore {
       const target = this.data.users.find((u) => u.uid === curUid)
       if (!target) {
         return { ok: false, status: 404, error: `Usuário UID #${curUid} não encontrado.` }
+      }
+
+      const actorIsRootOwner = auth.user.uid === 0 || Boolean(auth.user.isOwner)
+      const targetIsRootOwner = target.uid === 0 || Boolean(target.isOwner)
+      if (targetIsRootOwner && !actorIsRootOwner) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Apenas o Dono (UID #0) pode editar a conta principal.',
+        }
       }
 
       const now = Date.now()
@@ -930,6 +949,39 @@ export class AuthStore {
         }
         target.username = cleanName
         target.updatedAtMs = now
+      }
+
+      if (typeof newRole === 'string' && newRole.trim().length > 0) {
+        const cleanRole = normalizeUserRole(newRole)
+        if (cleanRole === 'dono') {
+          if (!targetIsRootOwner) {
+            return { ok: false, status: 400, error: 'O cargo Dono é exclusivo do UID #0.' }
+          }
+        } else if (!ASSIGNABLE_ROLES.has(cleanRole)) {
+          return {
+            ok: false,
+            status: 400,
+            error: 'Cargo inválido. Use: member, vip, staff, adm ou dev.',
+          }
+        } else {
+          if (targetIsRootOwner) {
+            return {
+              ok: false,
+              status: 403,
+              error: 'O cargo do Dono (UID #0) não pode ser alterado.',
+            }
+          }
+          const currentTargetRole = normalizeUserRole(target.role || 'member')
+          if ((cleanRole === 'dev' || currentTargetRole === 'dev') && !actorIsRootOwner) {
+            return {
+              ok: false,
+              status: 403,
+              error: 'Apenas o Dono (UID #0) pode atribuir ou remover o cargo DEV.',
+            }
+          }
+          target.role = cleanRole
+          target.updatedAtMs = now
+        }
       }
 
       if (newUid !== undefined && newUid !== null && newUid !== '') {

@@ -1381,17 +1381,24 @@ internal static class SelfTest
                 AuthGate.ClearRememberedSession();
             }
 
-            // 3b. Handoff one-time token preserva UID/IsOwner
+            // 3b. Handoff one-time token preserva UID/IsOwner e cargo DEV
             AuthGate.AuthorizeForTests(0, "dono", "owner-tok");
-            Assert(AuthGate.IsCurrentUserOwner(), "Authorized UID 0 must be Owner");
+            Assert(AuthGate.IsCurrentUserOwner() && AuthGate.IsCurrentUserDev(), "Authorized UID 0 must be Owner and Dev");
             AuthGate.IssueOneTimeHandoffToken();
             Assert(File.Exists(AuthGate.HandoffKeyFile), "handoff.key must be created");
             AuthGate.ResetForTests();
             Assert(AuthGate.ConsumeValidHandoffToken(), "First handoff token consume must succeed");
-            Assert(AuthGate.IsCurrentUserOwner(), "Handoff token must preserve UID 0 owner flag");
+            Assert(AuthGate.IsCurrentUserOwner() && AuthGate.IsCurrentUserDev(), "Handoff token must preserve UID 0 owner flag");
             Assert(!File.Exists(AuthGate.HandoffKeyFile), "handoff.key must be deleted after single consume");
             AuthGate.ResetForTests();
             Assert(!AuthGate.ConsumeValidHandoffToken(), "Replayed handoff token must fail");
+            AuthGate.AuthorizeForTests(1, "helper", "dev-tok", "dev");
+            Assert(!AuthGate.IsCurrentUserOwner() && AuthGate.IsCurrentUserDev(), "User with dev role must have DEV access without Owner");
+            AuthGate.IssueOneTimeHandoffToken();
+            AuthGate.ResetForTests();
+            Assert(AuthGate.ConsumeValidHandoffToken() && AuthGate.IsCurrentUserDev(), "Handoff must preserve dev role");
+            AuthGate.AuthorizeForTests(2, "guest", "mem-tok", "member");
+            Assert(!AuthGate.IsCurrentUserOwner() && !AuthGate.IsCurrentUserDev(), "Regular member must not have DEV access");
             AuthGate.ResetForTests();
 
             // 4. Multi-account fallback + BootAccountSelector (1 conta direto, 2+ pergunta, 0 setup)
