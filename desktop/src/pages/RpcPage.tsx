@@ -218,7 +218,7 @@ export function RpcPage() {
 
   const resolvePreviewText = (raw: string) =>
     String(raw || '')
-      .replace(/\{\{versao\}\}/gi, '2.8.0')
+      .replace(/\{\{versao\}\}/gi, '2.8.1')
       .replace(/\{\{musica\}\}/gi, state?.trackName || (isEn ? 'Track Name' : 'Nome da Música'))
       .replace(/\{\{artista\}\}/gi, state?.artistName || (isEn ? 'Artist' : 'Artista'))
       .replace(/\{\{album\}\}/gi, state?.albumName || (isEn ? 'Album' : 'Álbum'))

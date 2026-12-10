@@ -703,10 +703,10 @@ export const STRINGS: Record<Lang, TranslationTree> = {
       '/contas': 'Contas Discord',
       '/configuracoes': 'Configurações',
       '/logs': 'Changelog & Logs',
-      '/dev-lab': 'Dev Lab (Exclusivo DEV)',
+      '/dev-lab': 'Painel DEV',
     },
     sidebar: {
-      subtitle: 'v2.8.0 Desktop',
+      subtitle: 'v2.8.1 Desktop',
       expandMenu: 'Expandir menu',
       collapseMenu: 'Recolher menu',
       sections: {
@@ -1395,10 +1395,10 @@ export const STRINGS: Record<Lang, TranslationTree> = {
       '/contas': 'Discord Accounts',
       '/configuracoes': 'Settings',
       '/logs': 'Changelog & Logs',
-      '/dev-lab': 'Dev Lab (DEV Only)',
+      '/dev-lab': 'DEV Panel',
     },
     sidebar: {
-      subtitle: 'v2.8.0 Desktop',
+      subtitle: 'v2.8.1 Desktop',
       expandMenu: 'Expand sidebar',
       collapseMenu: 'Collapse sidebar',
       sections: {

@@ -21,6 +21,25 @@ namespace DiscordLyricsStatus
         {
             new ChangelogEntry
             {
+                Version = "v2.8.1",
+                Date = "2026-12-10",
+                BigUpdate = false,
+                Added = new[]
+                {
+                    "Seletor e controle de cargos (Membro, VIP, Staff, ADM e DEV) no Painel DEV com liberacao da categoria DEV em ambas as builds exclusivamente para Dono (UID #0) e cargo DEV"
+                },
+                Changed = new[]
+                {
+                    "Categoria DEV movida para o topo da barra lateral acima de Principal",
+                    "Conexao com servidor online preservada nos testes e builds sem exibir banner na tela de login/registro"
+                },
+                Removed = new[]
+                {
+                    "Banner 'Servidor Online', preview de HWID e caixa de URL na tela de autenticacao"
+                }
+            },
+            new ChangelogEntry
+            {
                 Version = "v2.8.0",
                 Date = "2026-12-08",
                 BigUpdate = true,
