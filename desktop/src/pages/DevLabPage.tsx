@@ -95,6 +95,8 @@ export function DevLabPage() {
   const [tplSubject, setTplSubject] = useState('')
   const [tplTitle, setTplTitle] = useState('')
   const [tplMessage, setTplMessage] = useState('')
+  const [tplWelcomeText, setTplWelcomeText] = useState('')
+  const [welcomeOnlyMail, setWelcomeOnlyMail] = useState(false)
   const [savingMail, setSavingMail] = useState(false)
   const [testEmailTo, setTestEmailTo] = useState('')
 
@@ -129,7 +131,8 @@ export function DevLabPage() {
       setNextUid(res.data.nextUid ?? 1)
       if (res.data.mail) {
         setMailCfg(res.data.mail)
-        setMailMode(res.data.mail.mode || 'smtp')
+        setMailMode(res.data.mail.mode === 'unconfigured' ? 'smtp' : (res.data.mail.mode || 'smtp'))
+        setWelcomeOnlyMail(Boolean(res.data.mail.welcomeOnly))
         setFromEmail(res.data.mail.fromEmail || '')
         setSmtpHost(res.data.mail.smtpHost || 'smtp.gmail.com')
         setSmtpPort(res.data.mail.smtpPort || 465)
@@ -137,6 +140,7 @@ export function DevLabPage() {
         setTplSubject(res.data.mail.template?.subject || '')
         setTplTitle(res.data.mail.template?.greetingTitle || '')
         setTplMessage(res.data.mail.template?.messageText || '')
+        setTplWelcomeText(res.data.mail.template?.welcomeText || '')
       }
       } finally {
       setLoading(false)
@@ -265,6 +269,7 @@ export function DevLabPage() {
     try {
       const res = await api.updateAdminMailSettings({
         mode: mailMode,
+        welcomeOnly: welcomeOnlyMail,
         fromEmail: fromEmail.trim(),
         smtpHost: smtpHost.trim(),
         smtpPort: Number(smtpPort) || 465,
@@ -277,6 +282,7 @@ export function DevLabPage() {
           subject: tplSubject,
           greetingTitle: tplTitle,
           messageText: tplMessage,
+          welcomeText: tplWelcomeText,
         },
       })
       if (res.ok && res.data.mail) {
@@ -689,8 +695,8 @@ export function DevLabPage() {
               </h2>
               <p className="text-[11px] text-neutral-400">
                 {mailCfg?.configured
-                  ? `Modo ativo: ${mailCfg.mode.toUpperCase()} (${mailCfg.fromEmail || mailCfg.smtpUser})`
-                  : 'Configure SMTP (Gmail + Senha de App), Resend API ou Mailbox local.'}
+                  ? `Modo ativo: ${mailCfg.mode.toUpperCase()} (${mailCfg.fromEmail || mailCfg.smtpUser})${mailCfg.welcomeOnly ? ' · Boas-vindas direto' : ''}`
+                  : 'Sem remetente configurado: novos registros entram direto com boas-vindas no app. Para enviar e-mail real, configure SMTP ou Resend.'}
               </p>
             </div>
           </div>
@@ -811,13 +817,32 @@ export function DevLabPage() {
                 />
               </label>
               <label className="space-y-1 sm:col-span-2">
-                <span className="text-neutral-400">Mensagem escrita no e-mail ao registrar</span>
+                <span className="text-neutral-400">Mensagem escrita no e-mail / boas-vindas ao registrar</span>
+                <textarea
+                  rows={2}
+                  value={tplWelcomeText}
+                  onChange={(e) => setTplWelcomeText(e.target.value)}
+                  placeholder="Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: crashvh."
+                  className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
+                />
+              </label>
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-neutral-400">Mensagem complementar quando exigir código de 6 dígitos</span>
                 <textarea
                   rows={2}
                   value={tplMessage}
                   onChange={(e) => setTplMessage(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
                 />
+              </label>
+              <label className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={welcomeOnlyMail}
+                  onChange={(e) => setWelcomeOnlyMail(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-emerald-500"
+                />
+                <span>Enviar apenas e-mail de Boas-vindas ao registrar (entrar direto sem código de 6 dígitos)</span>
               </label>
             </div>
 

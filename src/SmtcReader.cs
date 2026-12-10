@@ -183,17 +183,17 @@ namespace DiscordLyricsStatus
                 {
                 }
 
-                if (MediaSessionFilter.IsIgnoredNonMusic(appId, title, artist, album, isVideo))
-                {
-                    continue;
-                }
-
                 var pb = selected.GetPlaybackInfo();
                 var tl = selected.GetTimelineProperties();
 
                 bool isPlaying = pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 long posMs = tl != null ? (long)tl.Position.TotalMilliseconds : 0;
                 long durMs = tl != null ? (long)tl.EndTime.TotalMilliseconds : 0;
+
+                if (MediaSessionFilter.IsIgnoredNonMusic(appId, title, artist, album, isVideo, durMs))
+                {
+                    continue;
+                }
 
                 long ageMs = 0;
                 if (tl != null && tl.LastUpdatedTime > DateTimeOffset.MinValue.AddYears(10))

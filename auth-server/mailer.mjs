@@ -2,11 +2,16 @@ import net from 'node:net'
 import tls from 'node:tls'
 import crypto from 'node:crypto'
 
+export const DEFAULT_WELCOME_MESSAGE =
+  'Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: crashvh.'
+
 export const DEFAULT_WELCOME_TEMPLATE = {
   subject: 'EchoStatus — Código de verificação: {{CODE}}',
-  greetingTitle: 'Bem-vindo ao EchoStatus!',
+  greetingTitle: 'Boas-vindas ao EchoStatus!',
   messageText:
-    'Sua conta foi criada com sucesso! Digite o código de 6 dígitos abaixo no aplicativo para verificar seu e-mail e liberar seu acesso.',
+    'Boas-vindas ao EchoStatus! Sua conta foi criada com sucesso. Caso queira saber alguma coisa, pergunte para o dono no Discord: crashvh. Digite o código de 6 dígitos abaixo no aplicativo para verificar seu e-mail e liberar seu acesso.',
+  welcomeSubject: 'Boas-vindas ao EchoStatus!',
+  welcomeText: DEFAULT_WELCOME_MESSAGE,
   hwidMessageText:
     'Detectamos um novo dispositivo, formatação ou alteração de hardware na sua conta. Digite o código de 6 dígitos abaixo para confirmar que é você.',
   footerNote: 'Este código expira em 15 minutos. Se você não solicitou isso, ignore este e-mail.',
@@ -95,6 +100,48 @@ export function renderVerificationEmail({
     </div>
     <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
       ${escapeHtml(footer)}
+    </p>
+  </div>
+</body>
+</html>`
+
+  return { subject, textBody, htmlBody }
+}
+
+export function renderWelcomeEmail({ username, uid, template }) {
+  const tpl = {
+    ...DEFAULT_WELCOME_TEMPLATE,
+    ...(template || {}),
+  }
+  const safeUser = String(username || 'Usuário').trim()
+  const uidLabel = Number.isInteger(uid) && uid >= 0 ? `#${uid}` : '#0+'
+  const applyVars = (s) =>
+    String(s || '')
+      .replace(/\{\{USERNAME\}\}/g, safeUser)
+      .replace(/\{\{UID\}\}/g, uidLabel)
+
+  const subject = applyVars(tpl.welcomeSubject || DEFAULT_WELCOME_TEMPLATE.welcomeSubject)
+  const headline = applyVars(tpl.greetingTitle || DEFAULT_WELCOME_TEMPLATE.greetingTitle)
+  const welcomeBody = applyVars(tpl.welcomeText || DEFAULT_WELCOME_MESSAGE)
+
+  const textBody = [
+    headline,
+    '',
+    `Olá, ${safeUser} (${uidLabel})!`,
+    welcomeBody,
+  ].join('\r\n')
+
+  const htmlBody = `<!doctype html>
+<html lang="pt-BR">
+<body style="margin:0;padding:24px;background:#07080c;font-family:Segoe UI,Arial,sans-serif;color:#f4f4f5;">
+  <div style="max-width:500px;margin:0 auto;border:1px solid rgba(16,185,129,0.35);border-radius:18px;background:#0e1017;padding:28px;">
+    <div style="font-size:12px;letter-spacing:1.6px;font-weight:700;color:#34d399;text-transform:uppercase;margin-bottom:8px;">
+      ECHOSTATUS
+    </div>
+    <h1 style="margin:0 0 10px 0;font-size:21px;line-height:1.3;color:#ffffff;">${escapeHtml(headline)}</h1>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#cbd5e1;">
+      Olá, <strong style="color:#ffffff;">${escapeHtml(safeUser)}</strong> (${escapeHtml(uidLabel)})!<br/><br/>
+      ${escapeHtml(welcomeBody)}
     </p>
   </div>
 </body>
@@ -352,6 +399,7 @@ export class MailerService {
       smtpRejectUnauthorized: initialConfig.smtpRejectUnauthorized !== false,
       resendApiKey: initialConfig.resendApiKey || '',
       resendEndpoint: initialConfig.resendEndpoint || 'https://api.resend.com/emails',
+      welcomeOnly: Boolean(initialConfig.welcomeOnly),
       template: { ...DEFAULT_WELCOME_TEMPLATE, ...(initialConfig.template || {}) },
     }
     this.mailbox = []
@@ -374,6 +422,9 @@ export class MailerService {
     if (typeof patch.resendApiKey === 'string' && patch.resendApiKey.length > 0) {
       next.resendApiKey = patch.resendApiKey.trim()
     }
+    if (typeof patch.welcomeOnly === 'boolean') {
+      next.welcomeOnly = patch.welcomeOnly
+    }
     if (patch.template && typeof patch.template === 'object') {
       next.template = {
         ...next.template,
@@ -385,6 +436,12 @@ export class MailerService {
           : {}),
         ...(typeof patch.template.messageText === 'string' && patch.template.messageText.trim()
           ? { messageText: patch.template.messageText.trim() }
+          : {}),
+        ...(typeof patch.template.welcomeSubject === 'string' && patch.template.welcomeSubject.trim()
+          ? { welcomeSubject: patch.template.welcomeSubject.trim() }
+          : {}),
+        ...(typeof patch.template.welcomeText === 'string' && patch.template.welcomeText.trim()
+          ? { welcomeText: patch.template.welcomeText.trim() }
           : {}),
         ...(typeof patch.template.hwidMessageText === 'string' && patch.template.hwidMessageText.trim()
           ? { hwidMessageText: patch.template.hwidMessageText.trim() }
@@ -406,6 +463,7 @@ export class MailerService {
     return {
       mode,
       configured,
+      welcomeOnly: Boolean(this.config.welcomeOnly),
       fromEmail: this.config.fromEmail || this.config.smtpUser || '',
       smtpHost: this.config.smtpHost,
       smtpPort: this.config.smtpPort,
@@ -416,15 +474,7 @@ export class MailerService {
     }
   }
 
-  async sendVerificationEmail({ to, username, code, purpose, uid }) {
-    const rendered = renderVerificationEmail({
-      username,
-      code,
-      purpose,
-      uid,
-      template: this.config.template,
-    })
-
+  async _deliverRenderedEmail(rendered, { to, username, code = '', purpose }) {
     if (this.config.mode === 'mailbox') {
       const entry = {
         to: sanitizeHeaderValue(to),
@@ -438,7 +488,7 @@ export class MailerService {
       }
       this.mailbox.push(entry)
       if (this.mailbox.length > 100) this.mailbox.shift()
-      return { delivered: true, mode: 'mailbox', previewCode: code }
+      return { delivered: true, mode: 'mailbox', ...(code ? { previewCode: code } : {}) }
     }
 
     if (this.config.mode === 'smtp') {
@@ -451,8 +501,38 @@ export class MailerService {
       return { delivered: true, mode: 'resend' }
     }
 
+    return null
+  }
+
+  async sendVerificationEmail({ to, username, code, purpose, uid }) {
+    const rendered = renderVerificationEmail({
+      username,
+      code,
+      purpose,
+      uid,
+      template: this.config.template,
+    })
+    const res = await this._deliverRenderedEmail(rendered, { to, username, code, purpose })
+    if (res) return res
+
     throw new Error(
       'Serviço de e-mail do servidor não configurado. Configure SMTP (Gmail/Senha de App) ou Resend API Key no servidor.',
     )
+  }
+
+  async sendWelcomeEmail({ to, username, uid }) {
+    const rendered = renderWelcomeEmail({
+      username,
+      uid,
+      template: this.config.template,
+    })
+    const res = await this._deliverRenderedEmail(rendered, {
+      to,
+      username,
+      code: '',
+      purpose: 'welcome',
+    })
+    if (res) return res
+    return { delivered: false, mode: 'unconfigured' }
   }
 }

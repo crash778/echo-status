@@ -548,15 +548,30 @@ internal static class SelfTest
         {
             return t.TrackId == "natal-sozinho::zeus" && t.TrackName == "Natal Sozinho" && t.ArtistName == "Zeus";
         }), "Legacy track slug should humanize cleanly in Wrapped TopTracks");
+        Assert(MediaSessionFilter.IsIgnoredNonMusic("308046B0AF4A39CB", "Qualquer Video Sem Sufixo", "Canal YT", "", false, 60000),
+            "Firefox desktop AUMID without music metadata must be ignored");
+        Assert(MediaSessionFilter.IsIgnoredNonMusic("custom_app", "Stream Longa", "Streamer", "", false, 15 * 60 * 1000),
+            "Non-music session longer than 12 minutes must be ignored");
+        Assert(MediaSessionFilter.IsIgnoredStoredTrack("um-gringo::nuuhfps", "UM GRINGO OFERECEU 1000 R$ POR UMA ANALISE", "Nuuhfps", 50 * 60 * 1000, 1),
+            "Long single-play YouTube video must be flagged as stored junk");
+        Assert(MediaSessionFilter.IsIgnoredStoredTrack("eles-querem::kleberiano", "ELES QUEREM A MINHA ESPOSA! - Fears to Fathom", "Kleberiano Games", 14 * 60 * 1000, 1),
+            "Gameplay Fears to Fathom YouTube video must be flagged as stored junk");
+        Assert(!MediaSessionFilter.IsIgnoredStoredTrack("stress-relief::late-night-drive-home", "Stress Relief", "late night drive home", 10 * 60 * 1000, 36),
+            "Real multi-play music must never be flagged as stored junk");
         Assert(PlayHistory.RemoveTrack("natal-sozinho::zeus"), "RemoveTrack should delete requested entry");
         Assert(!PlayHistory.GetAllCounts().ContainsKey("natal-sozinho::zeus"), "Removed track must not remain in counts");
 
-        // Echo Wrapped metrics (listening ms + game ms + metadata + wrapped_stats.json persistence)
+        // Echo Wrapped metrics (listening ms + game ms + metadata + wrapped_stats.json persistence + RemoveArtist)
         PlayHistory.AddListeningTimeMs("wrapped::1", "Blinding Lights", "The Weeknd", 5000);
+        PlayHistory.AddListeningTimeMs("wrapped::2", "CanalVideo", "CanalTeste", 9000);
         PlayHistory.AddGameTimeMs("Counter-Strike 2", 4000);
         PlayHistory.RecordPlayWithMeta("wrapped::1", "Blinding Lights", "The Weeknd");
         PlayHistory.ResetCacheForTests();
+        int remArt = PlayHistory.RemoveArtist("CanalTeste");
+        Assert(remArt == 1, "RemoveArtist should remove all tracks by target channel/artist");
         var wrapped = PlayHistory.GetWrappedSummary();
+        Assert(!wrapped.TopArtists.Exists(delegate(WrappedArtistStat a) { return a.ArtistName == "CanalTeste"; }),
+            "Removed artist must disappear from Wrapped TopArtists");
         Assert(wrapped.TotalPlays >= 3 && wrapped.TotalListeningMs >= 5000 && wrapped.TotalGameMs >= 4000,
             "Wrapped totals mismatch: plays=" + wrapped.TotalPlays + " listenMs=" + wrapped.TotalListeningMs + " gameMs=" + wrapped.TotalGameMs);
         Assert(wrapped.TopTracks.Exists(delegate(WrappedTrackStat t) { return t.TrackName == "Blinding Lights" && t.ListenedMs >= 5000; }),

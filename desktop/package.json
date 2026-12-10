@@ -1,6 +1,6 @@
 {
   "name": "echostatus-desktop",
-  "version": "2.8.1",
+  "version": "2.8.2",
   "private": true,
   "description": "EchoStatus Desktop — Letras Sincronizadas no Discord",
   "main": "dist-electron/electron/main.js",

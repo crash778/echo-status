@@ -55,6 +55,7 @@ namespace DiscordLyricsStatus
         public int RetryAfterSeconds { get; set; }
         public string Error { get; set; }
         public string DevPreviewCode { get; set; }
+        public string WelcomeMessage { get; set; }
         public AuthUserInfo User { get; set; }
     }
 
@@ -753,6 +754,7 @@ namespace DiscordLyricsStatus
                 ExpiresInSec = GetInt(data, "expiresInSec"),
                 RetryAfterSeconds = GetInt(data, "retryAfterSeconds"),
                 DevPreviewCode = GetStr(data, "devPreviewCode"),
+                WelcomeMessage = GetStr(data, "welcomeMessage"),
                 Error = (res != null ? res.Error : null) ?? GetStr(data, "error"),
                 User = ParseUser(data.ContainsKey("user") ? data["user"] as Dictionary<string, object> : null)
             };
@@ -961,6 +963,15 @@ namespace DiscordLyricsStatus
                         Console.WriteLine("   [!] " + (regRes.Error ?? "Falha no registro."));
                         if (!Console.IsInputRedirected) System.Threading.Thread.Sleep(1500);
                         continue;
+                    }
+                    if (regRes.Authenticated)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Green;
+                        Console.WriteLine("   [OK] " + (!string.IsNullOrWhiteSpace(regRes.WelcomeMessage)
+                            ? regRes.WelcomeMessage
+                            : ("Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: " + OwnerDiscordContact)));
+                        Console.ResetColor();
+                        return true;
                     }
                     if (regRes.VerificationRequired)
                     {

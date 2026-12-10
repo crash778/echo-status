@@ -20,7 +20,7 @@ import * as http from 'http'
 import * as path from 'path'
 import { UpdateManager } from './updateCore'
 import { SyncError, SyncStore } from './syncCore'
-import { fetchDiscordAppInfo, fetchTrackArtwork, RpcConfig, RpcManager, RpcPlaybackContext } from './rpcCore'
+import { fetchDiscordAppInfo, fetchTrackArtwork, resolveRpcImageUrl, RpcConfig, RpcManager, RpcPlaybackContext } from './rpcCore'
 import {
   DEFAULT_MUSIC_OVERLAY_CONFIG,
   sanitizeMusicOverlayConfig,
@@ -1036,6 +1036,9 @@ function registerIpc() {
   })
   ipcMain.handle('rpc:fetchAppInfo', async (_evt, appId: string) => {
     return fetchDiscordAppInfo(String(appId || ''))
+  })
+  ipcMain.handle('rpc:resolveImageUrl', async (_evt, url: string) => {
+    return resolveRpcImageUrl(String(url || ''))
   })
   ipcMain.on('rpc:syncContext', (_evt, ctx: RpcPlaybackContext) => {
     if (ctx && typeof ctx === 'object') {

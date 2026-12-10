@@ -69,14 +69,36 @@ export function WrappedPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadWrapped()}
-          className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          <span>{isEn ? 'Refresh' : 'Atualizar'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await api.removePlayHistoryTrack('', true)
+              if (r.ok) {
+                notify(
+                  isEn
+                    ? `Cleaned ${r.data.removedCount || 0} video/non-music entries.`
+                    : `${r.data.removedCount || 0} vídeo(s)/não-música removidos do Wrapped.`,
+                  'ok',
+                )
+                await loadWrapped()
+                await refreshState()
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20"
+          >
+            <Trash2 size={13} />
+            <span>{isEn ? 'Clean Videos' : 'Limpar Vídeos'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadWrapped()}
+            className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            <span>{isEn ? 'Refresh' : 'Atualizar'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Resumo Principal */}
@@ -199,7 +221,7 @@ export function WrappedPage() {
                               await refreshState()
                             }
                           }}
-                          className="opacity-0 group-hover:opacity-100 rounded-lg p-1 text-neutral-500 hover:bg-red-500/15 hover:text-red-300 transition-opacity"
+                          className="opacity-55 group-hover:opacity-100 rounded-lg p-1 text-neutral-400 hover:bg-red-500/15 hover:text-red-300 transition-opacity"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -233,15 +255,35 @@ export function WrappedPage() {
                   const score = a.listenedMs > 0 ? a.listenedMs : a.count
                   const pct = Math.max(8, Math.round((score / maxArtistScore) * 100))
                   return (
-                    <div key={a.artistName} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                    <div key={a.artistName} className="group space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="truncate font-medium text-white">
                           <span className="mr-2 font-mono-geist text-[10px] text-neutral-500">#{idx + 1}</span>
                           {a.artistName}
                         </span>
-                        <span className="shrink-0 font-mono-geist text-[11px] text-sky-300">
-                          {a.listenedMs > 0 ? formatListeningDuration(a.listenedMs, isEn) : `${a.count}x`} · {a.count}x
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono-geist text-[11px] text-sky-300">
+                            {a.listenedMs > 0 ? formatListeningDuration(a.listenedMs, isEn) : `${a.count}x`} · {a.count}x
+                          </span>
+                          <button
+                            type="button"
+                            title={isEn ? 'Remove artist/channel from Wrapped' : 'Remover artista/canal do Wrapped'}
+                            onClick={async () => {
+                              const r = await api.removePlayHistoryArtist(a.artistName)
+                              if (r.ok) {
+                                notify(
+                                  isEn ? `Removed ${a.artistName} from Wrapped.` : `${a.artistName} removido do Echo Wrapped.`,
+                                  'ok',
+                                )
+                                await loadWrapped()
+                                await refreshState()
+                              }
+                            }}
+                            className="opacity-55 group-hover:opacity-100 rounded-md p-1 text-neutral-400 hover:bg-red-500/15 hover:text-red-300 transition-opacity"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                         <div className="h-full bg-sky-500/80" style={{ width: `${pct}%` }} />

@@ -72,6 +72,52 @@ export function RpcPage() {
   const [newGameDetails, setNewGameDetails] = useState('')
   const [savingGames, setSavingGames] = useState(false)
   const [musicOvOpen, setMusicOvOpen] = useState(false)
+  const [resolvedLargePreview, setResolvedLargePreview] = useState('')
+  const [resolvedSmallPreview, setResolvedSmallPreview] = useState('')
+
+  useEffect(() => {
+    const raw = form.imagemUrl.trim()
+    if (!raw || !/^https?:\/\//i.test(raw)) {
+      setResolvedLargePreview('')
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.electronAPI?.rpc?.resolveImageUrl?.(raw).then((res) => {
+        if (!cancelled && res && res !== raw) {
+          setResolvedLargePreview(res)
+        } else if (!cancelled) {
+          setResolvedLargePreview('')
+        }
+      }).catch(() => {})
+    }, 350)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [form.imagemUrl])
+
+  useEffect(() => {
+    const raw = form.smallImagemUrl.trim()
+    if (!raw || !/^https?:\/\//i.test(raw)) {
+      setResolvedSmallPreview('')
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.electronAPI?.rpc?.resolveImageUrl?.(raw).then((res) => {
+        if (!cancelled && res && res !== raw) {
+          setResolvedSmallPreview(res)
+        } else if (!cancelled) {
+          setResolvedSmallPreview('')
+        }
+      }).catch(() => {})
+    }, 350)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [form.smallImagemUrl])
 
   useEffect(() => {
     void api.getGamesConfig().then((res) => {
@@ -218,7 +264,7 @@ export function RpcPage() {
 
   const resolvePreviewText = (raw: string) =>
     String(raw || '')
-      .replace(/\{\{versao\}\}/gi, '2.8.1')
+      .replace(/\{\{versao\}\}/gi, '2.8.2')
       .replace(/\{\{musica\}\}/gi, state?.trackName || (isEn ? 'Track Name' : 'Nome da Música'))
       .replace(/\{\{artista\}\}/gi, state?.artistName || (isEn ? 'Artist' : 'Artista'))
       .replace(/\{\{album\}\}/gi, state?.albumName || (isEn ? 'Album' : 'Álbum'))
@@ -229,13 +275,23 @@ export function RpcPage() {
   const isConnected = rpcStatus?.connected ?? false
   const isEnabled = rpcStatus?.enabled ?? form.enabled
   const playingMusic = form.mode === 'music' && state?.isPlaying && !state.paused && state.trackName
+  const effectiveLargeCustom =
+    resolvedLargePreview ||
+    (rpcStatus?.resolvedImagemUrl && rpcStatus.config.imagemUrl === form.imagemUrl
+      ? rpcStatus.resolvedImagemUrl
+      : form.imagemUrl.trim())
+  const effectiveSmallCustom =
+    resolvedSmallPreview ||
+    (rpcStatus?.resolvedSmallImagemUrl && rpcStatus.config.smallImagemUrl === form.smallImagemUrl
+      ? rpcStatus.resolvedSmallImagemUrl
+      : form.smallImagemUrl.trim())
   const previewLarge =
     (playingMusic && (form.useTrackArtwork ?? true) && rpcStatus?.currentArtworkUrl) ||
-    form.imagemUrl.trim() ||
+    effectiveLargeCustom ||
     appInfo?.icon ||
     DEFAULT_IMAGE
   const previewSmall =
-    form.smallImagemUrl.trim() ||
+    effectiveSmallCustom ||
     (form.showAvatarSmallImage
       ? activeAccount?.avatarUrl || activeAccount?.discordAvatarUrl || rpcStatus?.ipcUser?.avatarUrl || ''
       : '')
@@ -635,8 +691,8 @@ export function RpcPage() {
                 <h2 className="text-sm font-semibold text-white">{isEn ? 'Images' : 'Imagens'}</h2>
                 <p className="text-xs text-neutral-400">
                   {isEn
-                    ? 'HTTPS image URL or leave blank to use your Discord Application icon.'
-                    : 'URL https:// da imagem ou vazio para usar o ícone da aplicação Discord.'}
+                    ? 'Direct HTTPS image, Pinterest pin (pinterest.com / pin.it), Imgur, Tenor/Giphy, or blank for App icon.'
+                    : 'Link direto https://, pin do Pinterest (pinterest.com / pin.it), Imgur, Tenor/Giphy ou vazio para ícone do app.'}
                 </p>
               </div>
             </div>
@@ -653,6 +709,11 @@ export function RpcPage() {
                   placeholder={DEFAULT_IMAGE}
                   className="h-9 w-full rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
                 />
+                {resolvedLargePreview && (
+                  <p className="truncate font-mono-geist text-[10px] text-emerald-300">
+                    ✓ Imagem extraída automaticamente: {resolvedLargePreview}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-neutral-400">
@@ -677,6 +738,11 @@ export function RpcPage() {
                   placeholder={isEn ? 'Blank = your Discord avatar' : 'Vazio = avatar do Discord'}
                   className="h-9 w-full rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
                 />
+                {resolvedSmallPreview && (
+                  <p className="truncate font-mono-geist text-[10px] text-emerald-300">
+                    ✓ Imagem extraída automaticamente: {resolvedSmallPreview}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-neutral-400">

@@ -75,12 +75,17 @@ async function loadMailConfig() {
     smtpUser: process.env.ECHO_SMTP_USER || saved.smtpUser || '',
     smtpPass: process.env.ECHO_SMTP_PASS || saved.smtpPass || '',
     resendApiKey: process.env.ECHO_RESEND_API_KEY || saved.resendApiKey || '',
+    welcomeOnly:
+      process.env.ECHO_EMAIL_WELCOME_ONLY !== undefined
+        ? process.env.ECHO_EMAIL_WELCOME_ONLY === '1' || process.env.ECHO_EMAIL_WELCOME_ONLY === 'true'
+        : Boolean(saved.welcomeOnly),
     template: {
       ...DEFAULT_WELCOME_TEMPLATE,
       ...(saved.template || {}),
       ...(process.env.ECHO_EMAIL_SUBJECT ? { subject: process.env.ECHO_EMAIL_SUBJECT } : {}),
       ...(process.env.ECHO_EMAIL_TITLE ? { greetingTitle: process.env.ECHO_EMAIL_TITLE } : {}),
       ...(process.env.ECHO_EMAIL_MESSAGE ? { messageText: process.env.ECHO_EMAIL_MESSAGE } : {}),
+      ...(process.env.ECHO_EMAIL_WELCOME_TEXT ? { welcomeText: process.env.ECHO_EMAIL_WELCOME_TEXT } : {}),
     },
   }
 }

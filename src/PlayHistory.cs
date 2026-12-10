@@ -327,6 +327,44 @@ namespace DiscordLyricsStatus
             }
         }
 
+        public static int RemoveArtist(string artistName)
+        {
+            if (string.IsNullOrWhiteSpace(artistName)) return 0;
+            string target = artistName.Trim();
+            lock (_lock)
+            {
+                EnsureLoaded();
+                var toRemove = new List<string>();
+                foreach (var kv in _trackStats)
+                {
+                    string a = (kv.Value != null ? kv.Value.ArtistName : "") ?? "";
+                    if (string.Equals(a.Trim(), target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        toRemove.Add(kv.Key);
+                    }
+                }
+                foreach (var kv in _counts)
+                {
+                    if (toRemove.Contains(kv.Key)) continue;
+                    string fName, fArt;
+                    ParseFallbackTrackId(kv.Key, out fName, out fArt);
+                    if (string.Equals((fArt ?? "").Trim(), target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        toRemove.Add(kv.Key);
+                    }
+                }
+                if (toRemove.Count == 0) return 0;
+                foreach (string k in toRemove)
+                {
+                    _counts.Remove(k);
+                    _trackStats.Remove(k);
+                }
+                SaveInternal();
+                SaveWrappedInternal(true);
+                return toRemove.Count;
+            }
+        }
+
         public static int PurgeIgnoredNonMusic()
         {
             lock (_lock)
@@ -345,14 +383,16 @@ namespace DiscordLyricsStatus
                 _trackStats.TryGetValue(kv.Key, out meta);
                 string tName = meta != null ? meta.TrackName : "";
                 string aName = meta != null ? meta.ArtistName : "";
-                if (MediaSessionFilter.IsIgnoredStoredTrack(kv.Key, tName, aName))
+                long listened = meta != null ? meta.ListenedMs : 0;
+                int plays = meta != null ? Math.Max(meta.PlayCount, kv.Value) : kv.Value;
+                if (MediaSessionFilter.IsIgnoredStoredTrack(kv.Key, tName, aName, listened, plays))
                 {
                     toRemove.Add(kv.Key);
                 }
             }
             foreach (var kv in _trackStats)
             {
-                if (MediaSessionFilter.IsIgnoredStoredTrack(kv.Key, kv.Value.TrackName, kv.Value.ArtistName) &&
+                if (MediaSessionFilter.IsIgnoredStoredTrack(kv.Key, kv.Value.TrackName, kv.Value.ArtistName, kv.Value.ListenedMs, kv.Value.PlayCount) &&
                     !toRemove.Contains(kv.Key))
                 {
                     toRemove.Add(kv.Key);

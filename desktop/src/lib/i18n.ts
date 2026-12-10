@@ -706,7 +706,7 @@ export const STRINGS: Record<Lang, TranslationTree> = {
       '/dev-lab': 'Painel DEV',
     },
     sidebar: {
-      subtitle: 'v2.8.1 Desktop',
+      subtitle: 'v2.8.2 Desktop',
       expandMenu: 'Expandir menu',
       collapseMenu: 'Recolher menu',
       sections: {
@@ -1398,7 +1398,7 @@ export const STRINGS: Record<Lang, TranslationTree> = {
       '/dev-lab': 'DEV Panel',
     },
     sidebar: {
-      subtitle: 'v2.8.1 Desktop',
+      subtitle: 'v2.8.2 Desktop',
       expandMenu: 'Expand sidebar',
       collapseMenu: 'Collapse sidebar',
       sections: {

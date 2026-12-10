@@ -17,6 +17,7 @@ import {
   sha256Hex,
   verifyPasswordScrypt,
 } from './crypto.mjs'
+import { DEFAULT_WELCOME_MESSAGE } from './mailer.mjs'
 
 const CODE_TTL_MS = 15 * 60 * 1000
 const RESEND_COOLDOWN_MS = 30 * 1000
@@ -389,6 +390,66 @@ export class AuthStore {
         return { ok: false, status: 403, error: 'Esse invite já atingiu o limite máximo de usos.' }
       }
 
+      const mailSummary = this.mailer.getSafeSummary()
+      if (!mailSummary.configured || mailSummary.welcomeOnly) {
+        const inviteSnapshot = this.data.invites.find((inv) => inv.code === normInvite)
+        const { saltHex, hashHex } = hashPasswordScrypt(password)
+        const now = Date.now()
+        const uid = this._allocateNextFreeUid()
+        const user = {
+          uid,
+          username: cleanUser,
+          email: cleanEmail,
+          passwordHash: hashHex,
+          passwordSalt: saltHex,
+          isVerified: true,
+          isOwner: false,
+          role: 'member',
+          trustedHwidHash: normHwid,
+          inviteUsed: inviteSnapshot.code,
+          createdAtMs: now,
+          lastLoginMs: now,
+          updatedAtMs: now,
+        }
+        this.data.users.push(user)
+        inviteSnapshot.usedCount++
+        if (!Array.isArray(inviteSnapshot.usedByUids)) inviteSnapshot.usedByUids = []
+        inviteSnapshot.usedByUids.push(uid)
+        const sessionToken = this._issueSession(uid, normHwid, Boolean(rememberMe))
+        this._saveToDisk()
+
+        let welcomeEmailSent = false
+        if (mailSummary.configured && typeof this.mailer.sendWelcomeEmail === 'function') {
+          try {
+            const sent = await this.mailer.sendWelcomeEmail({
+              to: cleanEmail,
+              username: cleanUser,
+              uid,
+            })
+            welcomeEmailSent = Boolean(sent && sent.delivered)
+          } catch {
+            welcomeEmailSent = false
+          }
+        }
+
+        const welcomeMessage = String(
+          this.mailer.config?.template?.welcomeText || DEFAULT_WELCOME_MESSAGE,
+        ).trim()
+
+        return {
+          ok: true,
+          status: 200,
+          authenticated: true,
+          verificationRequired: false,
+          welcomeOnly: true,
+          welcomeEmailSent,
+          welcomeMessage,
+          sessionToken,
+          rememberMe: Boolean(rememberMe),
+          user: this._sanitizeUser(user),
+        }
+      }
+
       const code = generate6DigitCode()
       const challengeId = generateSessionToken().slice(0, 32)
       const now = Date.now()
@@ -609,6 +670,66 @@ export class AuthStore {
         }
       }
 
+      const mailSummary = this.mailer.getSafeSummary()
+      if (!mailSummary.configured || mailSummary.welcomeOnly) {
+        const inviteSnapshot = this.data.invites.find((inv) => inv.code === normInvite)
+        const { saltHex, hashHex } = hashPasswordScrypt(password)
+        const now = Date.now()
+        const uid = this._allocateNextFreeUid()
+        const user = {
+          uid,
+          username: cleanUser,
+          email: cleanEmail,
+          passwordHash: hashHex,
+          passwordSalt: saltHex,
+          isVerified: true,
+          isOwner: false,
+          role: 'member',
+          trustedHwidHash: normHwid,
+          inviteUsed: inviteSnapshot.code,
+          createdAtMs: now,
+          lastLoginMs: now,
+          updatedAtMs: now,
+        }
+        this.data.users.push(user)
+        inviteSnapshot.usedCount++
+        if (!Array.isArray(inviteSnapshot.usedByUids)) inviteSnapshot.usedByUids = []
+        inviteSnapshot.usedByUids.push(uid)
+        const sessionToken = this._issueSession(uid, normHwid, Boolean(rememberMe))
+        this._saveToDisk()
+
+        let welcomeEmailSent = false
+        if (mailSummary.configured && typeof this.mailer.sendWelcomeEmail === 'function') {
+          try {
+            const sent = await this.mailer.sendWelcomeEmail({
+              to: cleanEmail,
+              username: cleanUser,
+              uid,
+            })
+            welcomeEmailSent = Boolean(sent && sent.delivered)
+          } catch {
+            welcomeEmailSent = false
+          }
+        }
+
+        const welcomeMessage = String(
+          this.mailer.config?.template?.welcomeText || DEFAULT_WELCOME_MESSAGE,
+        ).trim()
+
+        return {
+          ok: true,
+          status: 200,
+          authenticated: true,
+          verificationRequired: false,
+          welcomeOnly: true,
+          welcomeEmailSent,
+          welcomeMessage,
+          sessionToken,
+          rememberMe: Boolean(rememberMe),
+          user: this._sanitizeUser(user),
+        }
+      }
+
       const code = generate6DigitCode()
       const mailRes = await this.mailer.sendVerificationEmail({
         to: ch.email,
@@ -665,11 +786,89 @@ export class AuthStore {
       const hwidMatches =
         Boolean(user.trustedHwidHash) && user.trustedHwidHash.toLowerCase() === normHwid
 
+      const mailSummary = this.mailer.getSafeSummary()
+      if ((!user.isVerified || !hwidMatches) && (!mailSummary.configured || mailSummary.welcomeOnly)) {
+        user.isVerified = true
+        user.trustedHwidHash = normHwid
+        user.lastLoginMs = now
+        user.updatedAtMs = now
+        const sessionToken = this._issueSession(user.uid, normHwid, Boolean(rememberMe))
+        this._saveToDisk()
+        return {
+          ok: true,
+          status: 200,
+          authenticated: true,
+          sessionToken,
+          rememberMe: Boolean(rememberMe),
+          user: this._sanitizeUser(user),
+        }
+      }
+
       if (!user.isVerified || !hwidMatches) {
         const hadPreviousHwid = Boolean(user.trustedHwidHash)
         this._revokeUserSessions(user.uid)
 
-        const code = generate6DigitCode()
+        const mailSummary = this.mailer.getSafeSummary()
+      if (!mailSummary.configured || mailSummary.welcomeOnly) {
+        const inviteSnapshot = this.data.invites.find((inv) => inv.code === normInvite)
+        const { saltHex, hashHex } = hashPasswordScrypt(password)
+        const now = Date.now()
+        const uid = this._allocateNextFreeUid()
+        const user = {
+          uid,
+          username: cleanUser,
+          email: cleanEmail,
+          passwordHash: hashHex,
+          passwordSalt: saltHex,
+          isVerified: true,
+          isOwner: false,
+          role: 'member',
+          trustedHwidHash: normHwid,
+          inviteUsed: inviteSnapshot.code,
+          createdAtMs: now,
+          lastLoginMs: now,
+          updatedAtMs: now,
+        }
+        this.data.users.push(user)
+        inviteSnapshot.usedCount++
+        if (!Array.isArray(inviteSnapshot.usedByUids)) inviteSnapshot.usedByUids = []
+        inviteSnapshot.usedByUids.push(uid)
+        const sessionToken = this._issueSession(uid, normHwid, Boolean(rememberMe))
+        this._saveToDisk()
+
+        let welcomeEmailSent = false
+        if (mailSummary.configured && typeof this.mailer.sendWelcomeEmail === 'function') {
+          try {
+            const sent = await this.mailer.sendWelcomeEmail({
+              to: cleanEmail,
+              username: cleanUser,
+              uid,
+            })
+            welcomeEmailSent = Boolean(sent && sent.delivered)
+          } catch {
+            welcomeEmailSent = false
+          }
+        }
+
+        const welcomeMessage = String(
+          this.mailer.config?.template?.welcomeText || DEFAULT_WELCOME_MESSAGE,
+        ).trim()
+
+        return {
+          ok: true,
+          status: 200,
+          authenticated: true,
+          verificationRequired: false,
+          welcomeOnly: true,
+          welcomeEmailSent,
+          welcomeMessage,
+          sessionToken,
+          rememberMe: Boolean(rememberMe),
+          user: this._sanitizeUser(user),
+        }
+      }
+
+      const code = generate6DigitCode()
         const challengeId = generateSessionToken().slice(0, 32)
         const mailRes = await this.mailer.sendVerificationEmail({
           to: user.email,

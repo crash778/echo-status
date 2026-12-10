@@ -85,6 +85,8 @@ export interface RpcStatusView {
   ipcUser: RpcIpcUser | null
   appInfo: RpcAppInfo | null
   currentArtworkUrl: string
+  resolvedImagemUrl?: string
+  resolvedSmallImagemUrl?: string
   config: RpcConfig
 }
 
@@ -379,6 +381,275 @@ export function cleanTrackQueryPart(raw: string): string {
 }
 
 const artworkCache = new Map<string, string>()
+const resolvedImageCache = new Map<string, string>()
+
+const DIRECT_IMAGE_CDN_HOSTS = [
+  'i.pinimg.com',
+  'i.imgur.com',
+  'cdn.discordapp.com',
+  'media.discordapp.net',
+  'media.tenor.com',
+  'c.tenor.com',
+  'media.giphy.com',
+  'i.giphy.com',
+  'i.ibb.co',
+]
+
+const PAGE_WRAPPER_HOSTS = [
+  'pinterest.com',
+  'pin.it',
+  'imgur.com',
+  'tenor.com',
+  'giphy.com',
+  'prnt.sc',
+  'ibb.co',
+  'unsplash.com',
+  'flickr.com',
+  'deviantart.com',
+  'tumblr.com',
+]
+
+function decodeHtmlEntities(raw: string): string {
+  return String(raw || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#38;/gi, '&')
+    .replace(/&#x2f;/gi, '/')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .trim()
+}
+
+function normalizeImageCandidateUrl(raw: string, baseUrl: string): string {
+  const cleaned = decodeHtmlEntities(raw)
+  if (!cleaned || cleaned.startsWith('data:')) return ''
+  try {
+    const resolved = new URL(cleaned, baseUrl)
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return ''
+    const host = resolved.hostname.toLowerCase()
+    if (
+      resolved.protocol === 'http:' &&
+      DIRECT_IMAGE_CDN_HOSTS.some((h) => host === h || host.endsWith('.' + h))
+    ) {
+      resolved.protocol = 'https:'
+    }
+    return resolved.toString()
+  } catch {
+    return ''
+  }
+}
+
+function isUsefulExtractedImage(url: string): boolean {
+  const low = url.toLowerCase()
+  if (!low.startsWith('http://') && !low.startsWith('https://')) return false
+  if (
+    low.includes('favicon') ||
+    low.includes('/webapp/style/images/') ||
+    low.includes('pinterest-logo') ||
+    low.includes('default_open_graph')
+  ) {
+    return false
+  }
+  return true
+}
+
+export function isDirectImageCdnUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || '').trim()
+  if (!/^https?:\/\//i.test(s)) return true // Discord developer portal asset key
+  try {
+    const u = new URL(s)
+    const host = u.hostname.toLowerCase()
+    if (DIRECT_IMAGE_CDN_HOSTS.some((h) => host === h || host.endsWith('.' + h))) {
+      return true
+    }
+    const isWrapper = PAGE_WRAPPER_HOSTS.some((h) => host === h || host.endsWith('.' + h))
+    if (!isWrapper && /\.(png|jpe?g|gif|webp|avif)(\?.*)?$/i.test(u.pathname)) {
+      return true
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
+export function extractImageFromHtml(html: string, baseUrl: string): string {
+  const body = String(html || '')
+  if (!body) return ''
+
+  const metaMatches: Array<{ key: string; content: string }> = []
+  const metaTagRe = /<meta\s+[^>]*>/gi
+  let m: RegExpExecArray | null
+  while ((m = metaTagRe.exec(body)) !== null) {
+    const tag = m[0]
+    const propMatch = /(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(tag)
+    const contentMatch = /content\s*=\s*["']([^"']+)["']/i.exec(tag)
+    if (propMatch && contentMatch) {
+      metaMatches.push({
+        key: propMatch[1].trim().toLowerCase(),
+        content: contentMatch[1].trim(),
+      })
+    }
+  }
+
+  for (const preferred of ['og:image:secure_url', 'og:image', 'twitter:image:src', 'twitter:image']) {
+    for (const item of metaMatches) {
+      if (item.key !== preferred) continue
+      const candidate = normalizeImageCandidateUrl(item.content, baseUrl)
+      if (candidate && isUsefulExtractedImage(candidate)) {
+        return candidate
+      }
+    }
+  }
+
+  const linkRe = /<link\s+[^>]*rel\s*=\s*["']image_src["'][^>]*href\s*=\s*["']([^"']+)["'][^>]*>/i
+  const linkMatch = linkRe.exec(body)
+  if (linkMatch) {
+    const candidate = normalizeImageCandidateUrl(linkMatch[1], baseUrl)
+    if (candidate && isUsefulExtractedImage(candidate)) {
+      return candidate
+    }
+  }
+
+  const pinMatches = body.match(
+    /https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x|236x)\/[a-zA-Z0-9/_.-]+\.(?:jpe?g|png|webp|gif)/gi,
+  )
+  if (pinMatches && pinMatches.length > 0) {
+    const ranked = [...pinMatches].sort((a, b) => {
+      const rank = (u: string) =>
+        u.includes('/originals/') ? 0 : u.includes('/736x/') ? 1 : u.includes('/564x/') ? 2 : u.includes('/474x/') ? 3 : 4
+      return rank(a) - rank(b)
+    })
+    for (const rawPin of ranked) {
+      if (isUsefulExtractedImage(rawPin)) return rawPin
+    }
+  }
+
+  return ''
+}
+
+function fetchUrlFollowRedirects(
+  rawUrl: string,
+  opts: { timeoutMs?: number; maxBytes?: number; allowLocalHttp?: boolean } = {},
+  redirectsLeft = 6,
+): Promise<{ finalUrl: string; contentType: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl)
+    } catch {
+      reject(new Error('URL invalida'))
+      return
+    }
+    const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
+    if (parsed.protocol === 'http:' && !opts.allowLocalHttp && !isLocal) {
+      parsed.protocol = 'https:'
+    } else if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      reject(new Error('Protocolo nao suportado'))
+      return
+    }
+
+    const client = parsed.protocol === 'http:' ? http : https
+    const maxBytes = opts.maxBytes ?? 409600
+    const timeoutMs = opts.timeoutMs ?? 6000
+    const req = client.get(
+      parsed.toString(),
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,image/*,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const code = res.statusCode || 0
+        if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && redirectsLeft > 0) {
+          const nextUrl = new URL(res.headers.location, parsed.toString()).toString()
+          res.resume()
+          resolve(fetchUrlFollowRedirects(nextUrl, opts, redirectsLeft - 1))
+          return
+        }
+        if (code < 200 || code >= 300) {
+          res.resume()
+          reject(new Error(`HTTP ${code}`))
+          return
+        }
+        const ctype = String(res.headers['content-type'] || '').toLowerCase()
+        if (ctype.startsWith('image/')) {
+          res.resume()
+          resolve({ finalUrl: parsed.toString(), contentType: ctype, body: '' })
+          return
+        }
+        const chunks: Buffer[] = []
+        let total = 0
+        res.on('data', (c: Buffer) => {
+          total += c.length
+          if (total <= maxBytes) {
+            chunks.push(c)
+          } else {
+            chunks.push(c.subarray(0, Math.max(0, maxBytes - (total - c.length))))
+            req.destroy()
+          }
+        })
+        res.on('end', () => {
+          resolve({
+            finalUrl: parsed.toString(),
+            contentType: ctype,
+            body: Buffer.concat(chunks).toString('utf8'),
+          })
+        })
+        res.on('close', () => {
+          resolve({
+            finalUrl: parsed.toString(),
+            contentType: ctype,
+            body: Buffer.concat(chunks).toString('utf8'),
+          })
+        })
+      },
+    )
+    req.on('error', (err) => reject(err))
+    req.on('timeout', () => {
+      req.destroy()
+      reject(new Error('Timeout'))
+    })
+  })
+}
+
+export async function resolveRpcImageUrl(
+  rawUrl: string,
+  opts: { timeoutMs?: number; allowLocalHttp?: boolean } = {},
+): Promise<string> {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return trimmed
+  if (isDirectImageCdnUrl(trimmed)) {
+    return trimmed.replace(/^http:\/\/(i\.pinimg\.com|i\.imgur\.com|media\.tenor\.com)\//i, 'https://$1/')
+  }
+  if (resolvedImageCache.has(trimmed)) {
+    return resolvedImageCache.get(trimmed) || trimmed
+  }
+
+  let resolved = trimmed
+  try {
+    const resp = await fetchUrlFollowRedirects(trimmed, opts)
+    if (resp.contentType.startsWith('image/')) {
+      resolved = resp.finalUrl
+    } else if (resp.body) {
+      const extracted = extractImageFromHtml(resp.body, resp.finalUrl)
+      if (extracted) resolved = extracted
+    }
+  } catch {
+    resolved = trimmed
+  }
+
+  if (resolved !== trimmed) {
+    if (resolvedImageCache.size >= 150) {
+      const first = resolvedImageCache.keys().next().value
+      if (first !== undefined) resolvedImageCache.delete(first)
+    }
+    resolvedImageCache.set(trimmed, resolved)
+  }
+  return resolved
+}
 
 function httpGetJson(url: string, timeoutMs = 4000): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -501,6 +772,10 @@ export class RpcManager {
   private lastContext: RpcPlaybackContext | null = null
   private currentTrackKey = ''
   private currentArtworkUrl = ''
+  private resolvedLargeRaw = ''
+  private resolvedLargeUrl = ''
+  private resolvedSmallRaw = ''
+  private resolvedSmallUrl = ''
   private localArtCache = new Map<string, string>()
   private lastSentSig = ''
   private lastConnectAttemptMs = 0
@@ -538,6 +813,8 @@ export class RpcManager {
       ipcUser: this.ipcUser ? { ...this.ipcUser } : null,
       appInfo: this.appInfo ? { ...this.appInfo } : null,
       currentArtworkUrl: this.currentArtworkUrl,
+      resolvedImagemUrl: this.resolvedLargeUrl || this.config.imagemUrl,
+      resolvedSmallImagemUrl: this.resolvedSmallUrl || this.config.smallImagemUrl,
       config: { ...this.config, botoes: this.config.botoes.map((b) => ({ ...b })) },
     }
   }
@@ -712,6 +989,19 @@ export class RpcManager {
     this.notify()
   }
 
+  private async ensureResolvedCustomImages(): Promise<void> {
+    const rawLarge = this.config.imagemUrl.trim()
+    if (rawLarge !== this.resolvedLargeRaw) {
+      this.resolvedLargeRaw = rawLarge
+      this.resolvedLargeUrl = rawLarge ? await resolveRpcImageUrl(rawLarge) : ''
+    }
+    const rawSmall = this.config.smallImagemUrl.trim()
+    if (rawSmall !== this.resolvedSmallRaw) {
+      this.resolvedSmallRaw = rawSmall
+      this.resolvedSmallUrl = rawSmall ? await resolveRpcImageUrl(rawSmall) : ''
+    }
+  }
+
   async pushActivity(force = false): Promise<boolean> {
     if (this.disposed || !this.config.enabled) return false
     if (!this.connected || !this.socket || this.socket.destroyed) {
@@ -719,8 +1009,15 @@ export class RpcManager {
       if (!ok) return false
     }
 
+    await this.ensureResolvedCustomImages()
+    const effectiveConfig: RpcConfig = {
+      ...this.config,
+      imagemUrl: this.resolvedLargeUrl || this.config.imagemUrl,
+      smallImagemUrl: this.resolvedSmallUrl || this.config.smallImagemUrl,
+    }
+
     const { activity, signature } = buildActivityPayload({
-      config: this.config,
+      config: effectiveConfig,
       version: this.opts.currentVersion,
       ctx: this.lastContext,
       ipcUser: this.ipcUser,
@@ -796,9 +1093,11 @@ export class RpcManager {
     this.config = sanitizeRpcConfig({ ...this.config, ...patch })
     this.saveConfig()
     const nextAppId = sanitizeAppId(this.config.applicationId)
+    await this.ensureResolvedCustomImages()
 
     if (!this.config.enabled) {
       await this.clearAndDisconnect()
+      this.notify()
       return this.getStatus()
     }
 

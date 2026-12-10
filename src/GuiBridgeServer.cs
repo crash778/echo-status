@@ -1006,11 +1006,16 @@ namespace DiscordLyricsStatus
             if (path == "/api/playhistory" && method == "DELETE")
             {
                 string trackId = GetQueryParam(req, "trackId").Trim();
+                string artistName = GetQueryParam(req, "artist").Trim();
                 bool purgeAllNonMusic = GetQueryParam(req, "purge") == "1";
                 int removedCount = 0;
                 if (purgeAllNonMusic)
                 {
                     removedCount = PlayHistory.PurgeIgnoredNonMusic();
+                }
+                else if (!string.IsNullOrEmpty(artistName))
+                {
+                    removedCount = PlayHistory.RemoveArtist(artistName);
                 }
                 else if (!string.IsNullOrEmpty(trackId))
                 {
@@ -2992,6 +2997,10 @@ namespace DiscordLyricsStatus
             if (res != null && !string.IsNullOrEmpty(res.DevPreviewCode))
             {
                 payload["devPreviewCode"] = res.DevPreviewCode;
+            }
+            if (res != null && !string.IsNullOrEmpty(res.WelcomeMessage))
+            {
+                payload["welcomeMessage"] = res.WelcomeMessage;
             }
             if (res != null && res.Authenticated)
             {

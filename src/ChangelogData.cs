@@ -21,6 +21,23 @@ namespace DiscordLyricsStatus
         {
             new ChangelogEntry
             {
+                Version = "v2.8.2",
+                Date = "2026-12-10",
+                BigUpdate = false,
+                Added = new[]
+                {
+                    "Registro imediato com aviso de boas-vindas (Boas-vindas ao EchoStatus! Pergunte para o dono no Discord: crashvh.) quando o servidor ainda nao tem remetente SMTP/Resend configurado, alem de opcao de boas-vindas direto no Painel DEV",
+                    "Resolvedor automatico de imagens no Rich Presence para links do Pinterest (pinterest.com / pin.it), Imgur, Tenor e Giphy via extracao de midia/OpenGraph",
+                    "Botao Limpar Videos e remocao individual por artista/canal na tela Echo Wrapped"
+                },
+                Changed = new[]
+                {
+                    "MediaSessionFilter e PlayHistory agora bloqueiam sessoes longas (>12 min) nao musicais, Firefox AUMID e limpam videos de gameplay/YouTube ja salvos no Wrapped"
+                },
+                Removed = new string[0]
+            },
+            new ChangelogEntry
+            {
                 Version = "v2.8.1",
                 Date = "2026-12-10",
                 BigUpdate = false,

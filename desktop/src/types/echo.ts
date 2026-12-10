@@ -213,6 +213,8 @@ export interface MailTemplateConfig {
   subject: string
   greetingTitle: string
   messageText: string
+  welcomeSubject?: string
+  welcomeText?: string
   hwidMessageText?: string
   footerNote?: string
 }
@@ -220,6 +222,7 @@ export interface MailTemplateConfig {
 export interface MailConfigSummary {
   mode: string
   configured: boolean
+  welcomeOnly?: boolean
   fromEmail: string
   smtpHost: string
   smtpPort: number
@@ -722,6 +725,8 @@ export interface RpcStatusView {
   ipcUser: RpcIpcUser | null
   appInfo: RpcAppInfo | null
   currentArtworkUrl?: string
+  resolvedImagemUrl?: string
+  resolvedSmallImagemUrl?: string
   config: RpcConfig
 }
 
@@ -805,6 +810,7 @@ declare global {
         toggle: (enabled?: boolean) => Promise<RpcStatusView | null>
         restart: () => Promise<RpcStatusView | null>
         fetchAppInfo: (appId: string) => Promise<RpcAppInfo>
+        resolveImageUrl?: (url: string) => Promise<string>
         syncContext: (ctx: RpcPlaybackContext) => void
         onStatus: (cb: (status: RpcStatusView) => void) => () => void
       }

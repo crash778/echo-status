@@ -164,10 +164,10 @@ export function OverviewPage() {
                 {canAccessDev
                   ? lang === 'en'
                     ? state?.isDevBuild
-                      ? 'EchoStatus DEV Build v2.8.1 Active'
+                      ? 'EchoStatus DEV Build v2.8.2 Active'
                       : 'DEV Control Panel Unlocked'
                     : state?.isDevBuild
-                      ? 'EchoStatus DEV Build v2.8.1 Ativo'
+                      ? 'EchoStatus DEV Build v2.8.2 Ativo'
                       : 'Categoria DEV Liberada'
                   : lang === 'en'
                     ? 'Staff Control & Logs Available'

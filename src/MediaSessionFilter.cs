@@ -37,7 +37,10 @@ namespace DiscordLyricsStatus
             "chrome",
             "msedge",
             "opera",
+            "gx",
             "firefox",
+            "308046b0af4a39cb",
+            "6f193ccc56814779",
             "brave",
             "vivaldi",
             "arc.exe",
@@ -45,6 +48,14 @@ namespace DiscordLyricsStatus
             "waterfox",
             "librewolf",
             "thorium",
+            "zen",
+            "comet",
+            "yandex",
+            "floorp",
+            "youtube",
+            "twitch",
+            "kick",
+            "tiktok",
         };
 
         private static readonly string[] NonMusicKeywords = new[]
@@ -134,7 +145,8 @@ namespace DiscordLyricsStatus
             string title,
             string artist,
             string album,
-            bool isVideoPlaybackType)
+            bool isVideoPlaybackType,
+            long durationMs = 0)
         {
             if (string.IsNullOrWhiteSpace(title)) return true;
             if (isVideoPlaybackType) return true;
@@ -159,7 +171,18 @@ namespace DiscordLyricsStatus
                 if (combined.Contains(kw)) return true;
             }
 
+            bool isMusicPlayer = IsDedicatedMusicPlayer(sourceApp) || IsBrowserMusicServiceMetadata(album, sourceApp);
+            if (!isMusicPlayer && durationMs > 12L * 60L * 1000L)
+            {
+                return true;
+            }
+
             if (IsBrowserApp(sourceApp) && !IsBrowserMusicServiceMetadata(album, sourceApp))
+            {
+                return true;
+            }
+
+            if (!isMusicPlayer && string.IsNullOrWhiteSpace(album) && LooksLikeYouTubeVideoTitle(tLow, aLow))
             {
                 return true;
             }
@@ -167,7 +190,40 @@ namespace DiscordLyricsStatus
             return false;
         }
 
-        public static bool IsIgnoredStoredTrack(string trackId, string trackName, string artistName)
+        private static bool LooksLikeYouTubeVideoTitle(string nameLow, string artLow)
+        {
+            if (string.IsNullOrWhiteSpace(nameLow)) return false;
+            if (nameLow.Contains("fears to fathom") ||
+                nameLow.Contains("xitou") ||
+                nameLow.Contains("gameplay") ||
+                nameLow.Contains("reacting") ||
+                nameLow.Contains("por uma an") ||
+                nameLow.Contains("r$ "))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(artLow) &&
+                (artLow.EndsWith(" games", StringComparison.Ordinal) || artLow.EndsWith("fps", StringComparison.Ordinal)) &&
+                (nameLow.Contains("!") || nameLow.Contains("?") || nameLow.Contains("r$")))
+            {
+                return true;
+            }
+
+            if (nameLow.Contains("??") && (nameLow.Split(' ').Length >= 6))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool IsIgnoredStoredTrack(
+            string trackId,
+            string trackName,
+            string artistName,
+            long listenedMs = 0,
+            int playCount = 0)
         {
             string idLow = (trackId ?? "").Trim().ToLowerInvariant();
             string nameLow = (trackName ?? "").Trim().ToLowerInvariant();
@@ -185,6 +241,16 @@ namespace DiscordLyricsStatus
             }
 
             if (idLow.Contains("(1)tiktok") || idLow.Contains("(2)tiktok") || idLow.Contains("(3)tiktok"))
+            {
+                return true;
+            }
+
+            if (LooksLikeYouTubeVideoTitle(nameLow, artLow) || LooksLikeYouTubeVideoTitle(idLow, artLow))
+            {
+                return true;
+            }
+
+            if (listenedMs >= 12L * 60L * 1000L && playCount <= 2)
             {
                 return true;
             }

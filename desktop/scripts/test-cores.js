@@ -629,6 +629,48 @@ async function main() {
   assert.strictEqual(mov.resolveFontStyle('italic').fontStyle, 'italic')
   ok('MusicOverlayCore (config, app label, clock/interpolacao, word chunks e fontes)')
 
+  // ---- RpcCore Resolvedor de Imagens Externas (Pinterest / pin.it / Imgur / HTML og:image) ----
+  const imgPageServer = http.createServer((req, res) => {
+    const base = 'http://127.0.0.1:' + imgPageServer.address().port
+    if (req.url === '/pin.it/abc') {
+      res.writeHead(302, { Location: '/pin/998877' })
+      res.end()
+    } else if (req.url === '/pin/998877') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(
+        '<!doctype html><html><head>' +
+          '<meta content="https://i.pinimg.com/736x/ab/cd/ef/demo_pin.jpg?v=1&amp;fmt=webp" property="og:image">' +
+          '</head><body>Pin</body></html>',
+      )
+    } else if (req.url === '/pin/json-only') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end('<script>window.__DATA__="https://i.pinimg.com/originals/11/22/33/art_orig.png";</script>')
+    } else if (req.url === '/direct-img') {
+      res.writeHead(200, { 'Content-Type': 'image/png' })
+      res.end(Buffer.from([137, 80, 78, 71]))
+    } else {
+      res.writeHead(404)
+      res.end()
+    }
+  })
+  await new Promise((r) => imgPageServer.listen(0, '127.0.0.1', r))
+  const imgBase = 'http://127.0.0.1:' + imgPageServer.address().port
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/pin.it/abc', { allowLocalHttp: true }),
+    'https://i.pinimg.com/736x/ab/cd/ef/demo_pin.jpg?v=1&fmt=webp',
+  )
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/pin/json-only', { allowLocalHttp: true }),
+    'https://i.pinimg.com/originals/11/22/33/art_orig.png',
+  )
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/direct-img', { allowLocalHttp: true }),
+    imgBase + '/direct-img',
+  )
+  assert.strictEqual(await rpc.resolveRpcImageUrl('custom_discord_asset'), 'custom_discord_asset')
+  imgPageServer.close()
+  ok('RpcCore Image Resolver (Pinterest, pin.it redirect, og:image e CDN direta)')
+
   server.close()
   console.log('\nCORE_TESTS_PASSED (' + passed + ' grupos)')
 }

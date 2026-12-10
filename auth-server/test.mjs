@@ -428,6 +428,88 @@ async function runTests() {
         assert.equal(loginB.user.uid, 0)
         assert.equal(storeB.data.invites.some((x) => x.code === invA.invite.code), true)
         console.log('[PASS] Upstash Redis REST persistence survives container restart')
+
+        // 7. Modo sem remetente configurado & modo welcomeOnly (envia boas-vindas sem travar registro)
+        const storeUnconf = new AuthStore({
+          dbPath: ':memory:',
+          tokenSecret: 's-unconf',
+          mailer: new MailerService({ mode: 'unconfigured' }),
+        })
+        const bootU = await storeUnconf.bootstrapOwner({
+          username: 'crash',
+          email: 'crash@echo.local',
+          password: 'owner-password-123',
+          hwidHash: hwidOwner,
+        })
+        assert.equal(bootU.ok, true)
+        const invU = await storeUnconf.createInvite({
+          sessionToken: bootU.sessionToken,
+          hwidHash: hwidOwner,
+          label: 'no-mail-yet',
+          maxUses: 3,
+        })
+        assert.equal(invU.ok, true)
+        const regDirect = await storeUnconf.startRegister({
+          username: 'amigo_teste',
+          email: 'amigo@echo.local',
+          password: 'amigo-secret-123',
+          inviteCode: invU.invite.code,
+          hwidHash: hwidUser1,
+          rememberMe: true,
+        })
+        assert.equal(regDirect.ok, true)
+        assert.equal(regDirect.authenticated, true)
+        assert.equal(regDirect.verificationRequired, false)
+        assert.equal(regDirect.welcomeOnly, true)
+        assert.ok(regDirect.welcomeMessage.includes('Boas-vindas ao EchoStatus'))
+        assert.ok(regDirect.welcomeMessage.includes('crashvh.'))
+        assert.equal(regDirect.user.uid, 1)
+
+        // Login de novo HWID sem e-mail configurado nao trava
+        const loginNewHwid = await storeUnconf.login({
+          login: 'amigo_teste',
+          password: 'amigo-secret-123',
+          hwidHash: hwidUser2,
+          rememberMe: true,
+        })
+        assert.equal(loginNewHwid.ok, true)
+        assert.equal(loginNewHwid.authenticated, true)
+
+        // Modo welcomeOnly com remetente ativo dispara e-mail de boas-vindas sem exigir 6 digitos
+        const welcomeMailer = new MailerService({ mode: 'mailbox', welcomeOnly: true })
+        const storeWelcome = new AuthStore({
+          dbPath: ':memory:',
+          tokenSecret: 's-welc',
+          mailer: welcomeMailer,
+        })
+        const bootW = await storeWelcome.bootstrapOwner({
+          username: 'crash',
+          email: 'crash@echo.local',
+          password: 'owner-password-123',
+          hwidHash: hwidOwner,
+        })
+        const invW = await storeWelcome.createInvite({
+          sessionToken: bootW.sessionToken,
+          hwidHash: hwidOwner,
+          label: 'welcome-only',
+          maxUses: 2,
+        })
+        const regWelc = await storeWelcome.startRegister({
+          username: 'amigo_mail',
+          email: 'amigo_mail@echo.local',
+          password: 'amigo-secret-123',
+          inviteCode: invW.invite.code,
+          hwidHash: hwidUser1,
+          rememberMe: true,
+        })
+        assert.equal(regWelc.ok, true)
+        assert.equal(regWelc.authenticated, true)
+        assert.equal(regWelc.welcomeEmailSent, true)
+        assert.equal(welcomeMailer.mailbox.length, 1)
+        assert.equal(welcomeMailer.mailbox[0].purpose, 'welcome')
+        assert.ok(welcomeMailer.mailbox[0].subject.includes('Boas-vindas ao EchoStatus'))
+        assert.ok(welcomeMailer.mailbox[0].textBody.includes('crashvh.'))
+        console.log('[PASS] Welcome-only & unconfigured-mail direct registration flow')
       } finally {
         mockUpstashSrv.close()
       }

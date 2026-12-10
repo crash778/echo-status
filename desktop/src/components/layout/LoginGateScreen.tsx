@@ -32,7 +32,7 @@ interface PendingChallenge {
 }
 
 export function LoginGateScreen() {
-  const { handleLoginSuccess, lang, t } = useEcho()
+  const { handleLoginSuccess, lang, t, notify } = useEcho()
   const isEn = lang === 'en'
 
   const [mode, setMode] = useState<AuthMode>('login')
@@ -166,6 +166,17 @@ export function LoginGateScreen() {
         inviteCode: cleanInvite,
         rememberMe,
       })
+      if (res.ok && res.data.ok && res.data.authenticated) {
+        notify(
+          res.data.welcomeMessage ||
+            (isEn
+              ? `Welcome to EchoStatus! If you have any questions, ask the owner on Discord: ${ownerDiscord}`
+              : `Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: ${ownerDiscord}`),
+          'ok',
+        )
+        await handleLoginSuccess()
+        return
+      }
       if (res.ok && res.data.ok && res.data.verificationRequired && res.data.challengeId) {
         enterOtpStep({
           challengeId: res.data.challengeId,

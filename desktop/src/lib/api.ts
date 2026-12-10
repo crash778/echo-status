@@ -45,6 +45,7 @@ export interface AuthFlowResponse {
   expiresInSec?: number
   retryAfterSeconds?: number
   devPreviewCode?: string
+  welcomeMessage?: string
   error?: string
   user?: AuthUserInfo
   accounts?: AccountItem[]
@@ -261,6 +262,12 @@ export const api = {
       purgeNonMusic
         ? '/api/playhistory?purge=1'
         : `/api/playhistory?trackId=${encodeURIComponent(trackId)}`,
+    ),
+
+  removePlayHistoryArtist: (artistName: string) =>
+    call<{ ok: boolean; removedCount: number }>(
+      'DELETE',
+      `/api/playhistory?artist=${encodeURIComponent(artistName)}`,
     ),
 
   getAiStatus: () => call<{ ok: boolean; aiStatus: AudioAiStatus }>('GET', '/api/ai/status'),
