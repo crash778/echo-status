@@ -1,0 +1,18 @@
+export {
+  DEFAULT_MUSIC_OVERLAY_CONFIG,
+  buildLyricWordChunks,
+  computeWordChunkIndex,
+  findActiveLyricState,
+  formatMediaAppLabel,
+  formatTrackClock,
+  interpolatePlaybackMs,
+  parseHexRgb,
+  resolveFontStyle,
+  sanitizeMusicOverlayConfig,
+  splitLyricWords,
+  type ActiveLyricState,
+  type LyricLineInput,
+  type LyricsFontMode,
+  type MusicOverlayConfig,
+  type WorldLyricsMode,
+} from '../../electron/musicOverlayCore'

@@ -1,0 +1,31 @@
+appId: com.echostatus.desktop
+productName: EchoStatus
+copyright: EchoStatus
+directories:
+  output: release-portable
+  buildResources: public
+files:
+  - dist-electron/**/*
+  - dist-frontend/**/*
+  - public/loading.html
+  - public/icon.ico
+  - public/icon.png
+  - public/fonts/**/*
+  - package.json
+  - "!node_modules/**/*"
+asar: true
+afterPack: scripts/afterPack.js
+extraResources:
+  - from: ../dist/EchoStatusCMD.exe
+    to: EchoStatusCMD.exe
+  - from: ../dist/EchoStatusBg.exe
+    to: EchoStatusBg.exe
+  - from: ../assets/app.ico
+    to: app.ico
+win:
+  icon: public/icon.ico
+  artifactName: EchoStatus.${ext}
+  target:
+    - dir
+electronDownload:
+  cache: C:\Users\Usuario\AppData\Local\electron\Cache

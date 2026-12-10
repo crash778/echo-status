@@ -1,0 +1,763 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Ban,
+  Check,
+  Code2,
+  Copy,
+  Crown,
+  KeyRound,
+  Mail,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Users,
+} from 'lucide-react'
+import { api } from '@/lib/api'
+import { useEcho } from '@/context/EchoContext'
+import type { AuthUserInfo, InviteRecord, MailConfigSummary } from '@/types/echo'
+
+interface UserEditDraft {
+  username: string
+  uid: string
+}
+
+export function DevLabPage() {
+  const { state, lang, notify } = useEcho()
+  const isEn = lang === 'en'
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [nextUid, setNextUid] = useState<number>(1)
+  const [users, setUsers] = useState<AuthUserInfo[]>([])
+  const [invites, setInvites] = useState<InviteRecord[]>([])
+  const [mailCfg, setMailCfg] = useState<MailConfigSummary | null>(null)
+
+  const [searchQuery, setSearchQuery] = useState('')
+  const [swapIfTaken, setSwapIfTaken] = useState(true)
+  const [drafts, setDrafts] = useState<Record<number, UserEditDraft>>({})
+  const [busyUid, setBusyUid] = useState<number | null>(null)
+
+  // Criar Invite
+  const [invLabel, setInvLabel] = useState('')
+  const [invMaxUses, setInvMaxUses] = useState(1)
+  const [creatingInvite, setCreatingInvite] = useState(false)
+  const [copiedCode, setCopiedCode] = useState<string | null>(null)
+
+  // E-mail & Mensagem de Verificacao
+  const [showMailPanel, setShowMailPanel] = useState(false)
+  const [mailMode, setMailMode] = useState('smtp')
+  const [fromEmail, setFromEmail] = useState('')
+  const [smtpHost, setSmtpHost] = useState('smtp.gmail.com')
+  const [smtpPort, setSmtpPort] = useState(465)
+  const [smtpUser, setSmtpUser] = useState('')
+  const [smtpPass, setSmtpPass] = useState('')
+  const [resendKey, setResendKey] = useState('')
+  const [tplSubject, setTplSubject] = useState('')
+  const [tplTitle, setTplTitle] = useState('')
+  const [tplMessage, setTplMessage] = useState('')
+  const [savingMail, setSavingMail] = useState(false)
+  const [testEmailTo, setTestEmailTo] = useState('')
+
+  const syncDraftsFromUsers = (list: AuthUserInfo[]) => {
+    const nextDrafts: Record<number, UserEditDraft> = {}
+    for (const u of list) {
+      nextDrafts[u.uid] = { username: u.username, uid: String(u.uid) }
+    }
+    setDrafts(nextDrafts)
+  }
+
+  const loadOverview = useCallback(async () => {
+    setError(null)
+    try {
+      const res = await api.getAdminOverview()
+      if (!res.ok || !res.data.ok) {
+        setError(res.data?.error || (isEn ? 'Unable to load admin overview.' : 'Não foi possível carregar dados administrativos.'))
+        return
+      }
+      const uList = res.data.users ?? []
+      setUsers(uList)
+      syncDraftsFromUsers(uList)
+      setInvites(res.data.invites ?? [])
+      setNextUid(res.data.nextUid ?? 1)
+      if (res.data.mail) {
+        setMailCfg(res.data.mail)
+        setMailMode(res.data.mail.mode || 'smtp')
+        setFromEmail(res.data.mail.fromEmail || '')
+        setSmtpHost(res.data.mail.smtpHost || 'smtp.gmail.com')
+        setSmtpPort(res.data.mail.smtpPort || 465)
+        setSmtpUser(res.data.mail.smtpUser || '')
+        setTplSubject(res.data.mail.template?.subject || '')
+        setTplTitle(res.data.mail.template?.greetingTitle || '')
+        setTplMessage(res.data.mail.template?.messageText || '')
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [isEn])
+
+  useEffect(() => {
+    void loadOverview()
+  }, [loadOverview])
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return users
+    return users.filter(
+      (u) =>
+        u.username.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        String(u.uid) === q ||
+        `#${u.uid}` === q,
+    )
+  }, [searchQuery, users])
+
+  const copyText = async (text: string) => {
+    try {
+      if (window.electronAPI?.clipboard?.writeText) {
+        await window.electronAPI.clipboard.writeText(text)
+      } else {
+        await navigator.clipboard.writeText(text)
+      }
+      setCopiedCode(text)
+      notify(isEn ? 'Invite copied!' : 'Invite copiado!', 'ok')
+      window.setTimeout(() => setCopiedCode(null), 1800)
+    } catch {
+      notify(isEn ? 'Clipboard unavailable.' : 'Área de transferência indisponível.', 'error')
+    }
+  }
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (creatingInvite) return
+    setCreatingInvite(true)
+    try {
+      const res = await api.createAdminInvite(invLabel.trim(), invMaxUses)
+      if (res.ok && res.data.invite) {
+        setInvites((prev) => [res.data.invite!, ...prev])
+        setInvLabel('')
+        await copyText(res.data.invite.code)
+      } else {
+        notify(res.data?.error || (isEn ? 'Failed to create invite.' : 'Falha ao criar invite.'), 'error')
+      }
+    } finally {
+      setCreatingInvite(false)
+    }
+  }
+
+  const handleRevokeInvite = async (code: string) => {
+    const res = await api.revokeAdminInvite(code)
+    if (res.ok) {
+      setInvites((prev) => prev.map((inv) => (inv.code === code ? { ...inv, revoked: true } : inv)))
+      notify(isEn ? 'Invite revoked.' : 'Invite revogado.', 'info')
+    } else {
+      notify(res.data?.error || (isEn ? 'Failed to revoke invite.' : 'Erro ao revogar invite.'), 'error')
+    }
+  }
+
+  const handleSaveUser = async (targetUid: number) => {
+    const draft = drafts[targetUid]
+    if (!draft) return
+    const cleanName = draft.username.trim()
+    const desiredUid = Number(draft.uid.trim())
+    if (!cleanName) {
+      notify(isEn ? 'Username cannot be empty.' : 'O nome não pode ficar vazio.', 'error')
+      return
+    }
+    if (!Number.isInteger(desiredUid) || desiredUid < 0) {
+      notify(isEn ? 'Invalid UID.' : 'UID inválido (use número >= 0).', 'error')
+      return
+    }
+    setBusyUid(targetUid)
+    try {
+      const res = await api.updateAdminUser({
+        targetUid,
+        newUid: desiredUid,
+        newUsername: cleanName,
+        swapIfTaken,
+      })
+      if (res.ok && res.data.users) {
+        setUsers(res.data.users)
+        syncDraftsFromUsers(res.data.users)
+        notify(isEn ? `Updated UID #${desiredUid} (${cleanName})!` : `Usuário atualizado: UID #${desiredUid} (${cleanName})!`, 'ok')
+      } else {
+        notify(res.data?.error || (isEn ? 'Failed to update user.' : 'Falha ao atualizar usuário.'), 'error')
+      }
+    } finally {
+      setBusyUid(null)
+    }
+  }
+
+  const handleResetHwid = async (u: AuthUserInfo) => {
+    setBusyUid(u.uid)
+    try {
+      const res = await api.updateAdminUser({ targetUid: u.uid, revokeHwid: true })
+      if (res.ok && res.data.users) {
+        setUsers(res.data.users)
+        syncDraftsFromUsers(res.data.users)
+        notify(
+          isEn
+            ? `HWID cleared for ${u.username}. Next login requires email verification.`
+            : `HWID de ${u.username} resetado: próximo login exigirá código de 6 dígitos no e-mail.`,
+          'info',
+        )
+      } else {
+        notify(res.data?.error || 'Erro ao resetar HWID.', 'error')
+      }
+    } finally {
+      setBusyUid(null)
+    }
+  }
+
+  const handleSaveMail = async () => {
+    setSavingMail(true)
+    try {
+      const res = await api.updateAdminMailSettings({
+        mode: mailMode,
+        fromEmail: fromEmail.trim(),
+        smtpHost: smtpHost.trim(),
+        smtpPort: Number(smtpPort) || 465,
+        smtpSecure: Number(smtpPort) === 465,
+        smtpStartTls: Number(smtpPort) === 587,
+        smtpUser: smtpUser.trim(),
+        ...(smtpPass ? { smtpPass } : {}),
+        ...(resendKey ? { resendApiKey: resendKey } : {}),
+        template: {
+          subject: tplSubject,
+          greetingTitle: tplTitle,
+          messageText: tplMessage,
+        },
+      })
+      if (res.ok && res.data.mail) {
+        setMailCfg(res.data.mail)
+        setSmtpPass('')
+        setResendKey('')
+        notify(isEn ? 'Email configuration saved!' : 'Configuração e mensagem de e-mail salvas!', 'ok')
+      } else {
+        notify(res.data?.error || 'Erro ao salvar configuração de e-mail.', 'error')
+      }
+    } finally {
+      setSavingMail(false)
+    }
+  }
+
+  const handleSendTestMail = async () => {
+    const target = testEmailTo.trim() || state?.currentUser?.email || ''
+    if (!target) {
+      notify(isEn ? 'Enter destination email.' : 'Informe o e-mail de destino para teste.', 'error')
+      return
+    }
+    const res = await api.sendAdminTestEmail(target)
+    if (res.ok) {
+      notify(isEn ? `Test email sent to ${target}!` : `E-mail de teste enviado para ${target}!`, 'ok')
+    } else {
+      notify(res.data?.error || 'Falha ao enviar e-mail de teste.', 'error')
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Cabeçalho DEV Admin */}
+      <section className="echo-card rounded-2xl border-violet-500/40 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Code2 size={18} className="text-violet-400" />
+              <h1 className="text-lg font-bold text-white">
+                {isEn ? 'DEV Panel · Users, UIDs & Invites' : 'Painel DEV · Usuários, UIDs & Invites'}
+              </h1>
+              <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-[10px] font-bold text-violet-200">
+                <Sparkles size={10} />
+                <span>{state?.buildChannel || 'DEV'}</span>
+              </span>
+              {state?.currentUser && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-mono-geist text-[10px] font-bold text-amber-200">
+                  <Crown size={10} />
+                  <span>UID #{state.currentUser.uid} · {state.currentUser.username}</span>
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-neutral-400">
+              {isEn
+                ? 'Exclusive DEV Build panel: rename any user, change UID numbers sequentially or by swap, and generate 48-char invites.'
+                : 'Área exclusiva da build DEV: troque o nome e o UID de qualquer usuário, crie invites e controle a verificação por e-mail.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadOverview()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/45 bg-violet-500/20 px-3.5 py-2 text-xs font-semibold text-violet-100 hover:bg-violet-500/30"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            <span>{isEn ? 'Refresh' : 'Atualizar Lista'}</span>
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-3 gap-2.5 text-xs">
+          <div className="rounded-xl border border-white/10 bg-black/50 p-3">
+            <div className="text-[10px] text-neutral-400">{isEn ? 'Registered Users' : 'Usuários Registrados'}</div>
+            <div className="mt-0.5 font-mono-geist text-base font-bold text-white">{users.length}</div>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/50 p-3">
+            <div className="text-[10px] text-neutral-400">{isEn ? 'Next Auto UID' : 'Próximo UID Automático'}</div>
+            <div className="mt-0.5 font-mono-geist text-base font-bold text-emerald-300">#{nextUid}</div>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/50 p-3">
+            <div className="text-[10px] text-neutral-400">{isEn ? 'Active Invites' : 'Invites Disponíveis'}</div>
+            <div className="mt-0.5 font-mono-geist text-base font-bold text-violet-300">
+              {invites.filter((i) => !i.revoked && i.usedCount < i.maxUses).length}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-xs text-red-200">
+          <ShieldAlert size={16} className="shrink-0 mt-0.5 text-red-400" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* SEÇÃO 1: GERENCIAR USUÁRIOS (TROCAR NOME E TROCAR UID) */}
+      <section className="echo-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Users size={16} className="text-violet-400" />
+            <h2 className="text-sm font-semibold text-white">
+              {isEn ? 'Users · Edit Name & UID' : 'Usuários · Trocar Nome e Trocar UID'}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={swapIfTaken}
+                onChange={(e) => setSwapIfTaken(e.target.checked)}
+                className="h-3.5 w-3.5 accent-violet-500"
+              />
+              <span>{isEn ? 'Swap if UID taken' : 'Trocar posição se UID já ocupado'}</span>
+            </label>
+
+            <div className="relative">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={isEn ? 'Search UID, name...' : 'Buscar UID, nome...'}
+                className="h-8 rounded-xl border border-white/10 bg-black/70 pl-8 pr-3 text-xs text-white placeholder:text-neutral-600 outline-none focus:border-violet-400/60"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {filteredUsers.map((u) => {
+            const draft = drafts[u.uid] || { username: u.username, uid: String(u.uid) }
+            const isSaving = busyUid === u.uid
+            const isOwner = u.uid === 0 || u.isOwner
+            return (
+              <div
+                key={u.uid}
+                className={`rounded-xl border p-3.5 space-y-2.5 ${
+                  isOwner
+                    ? 'border-amber-400/35 bg-amber-500/[0.06]'
+                    : 'border-white/10 bg-black/50'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-lg px-2 py-0.5 font-mono-geist text-[11px] font-bold ${
+                        isOwner
+                          ? 'border border-amber-400/50 bg-amber-500/20 text-amber-200'
+                          : 'border border-violet-400/40 bg-violet-500/15 text-violet-200'
+                      }`}
+                    >
+                      UID #{u.uid}
+                    </span>
+                    <span className="font-semibold text-white">{u.username}</span>
+                    <span className="text-[11px] text-neutral-400">{u.email}</span>
+                    {isOwner && (
+                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                        DONO
+                      </span>
+                    )}
+                    {u.isVerified && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                        Verificado
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono-geist text-[10px] text-neutral-500">
+                    {u.hasTrustedHwid ? `HWID: ${u.trustedHwidPreview}` : 'HWID: pendente de e-mail'}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-end">
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-[10px] text-neutral-400">
+                      {isEn ? 'Username' : 'Nome do usuário'}
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.username}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [u.uid]: { ...draft, username: e.target.value },
+                        }))
+                      }
+                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2.5 text-xs text-white outline-none focus:border-violet-400/60"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[10px] text-neutral-400">UID</label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isOwner}
+                      value={draft.uid}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [u.uid]: { ...draft, uid: e.target.value },
+                        }))
+                      }
+                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2.5 font-mono-geist text-xs text-violet-200 outline-none focus:border-violet-400/60 disabled:opacity-50"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => void handleSaveUser(u.uid)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
+                    >
+                      <Save size={12} />
+                      <span>{isSaving ? '...' : isEn ? 'Save Name & UID' : 'Salvar Nome & UID'}</span>
+                    </button>
+                    {!isOwner && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void handleResetHwid(u)}
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        Resetar HWID
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+          {!loading && filteredUsers.length === 0 && (
+            <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-neutral-500">
+              {isEn ? 'No users found.' : 'Nenhum usuário encontrado.'}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* SEÇÃO 2: CRIAR E GERENCIAR INVITES */}
+      <section className="echo-card rounded-2xl p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound size={16} className="text-emerald-400" />
+          <h2 className="text-sm font-semibold text-white">
+            {isEn ? 'Invites Generator (48-char random hex)' : 'Gerador de Invites (48 caracteres hex)'}
+          </h2>
+        </div>
+
+        <form onSubmit={handleCreateInvite} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 items-end">
+          <div className="sm:col-span-6">
+            <label className="mb-1 block text-xs text-neutral-400">
+              {isEn ? 'Group / Note (optional)' : 'Nome/Nota do invite (opcional)'}
+            </label>
+            <input
+              type="text"
+              value={invLabel}
+              onChange={(e) => setInvLabel(e.target.value)}
+              placeholder={isEn ? 'e.g. Friends group #1' : 'Ex: Grupo amigos / VIP'}
+              className="h-9 w-full rounded-xl border border-white/10 bg-black/75 px-3 text-xs text-white outline-none focus:border-emerald-400/50"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs text-neutral-400">
+              {isEn ? 'Max Uses' : 'Máx. usos'}
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              value={invMaxUses}
+              onChange={(e) => setInvMaxUses(Math.max(1, Number(e.target.value) || 1))}
+              className="h-9 w-full rounded-xl border border-white/10 bg-black/75 px-3 font-mono-geist text-xs text-white outline-none focus:border-emerald-400/50"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <button
+              type="submit"
+              disabled={creatingInvite}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-4 text-xs font-semibold text-black hover:bg-emerald-300 disabled:opacity-50"
+            >
+              <Plus size={14} />
+              <span>{creatingInvite ? '...' : isEn ? 'Create & Copy Invite' : 'Criar e Copiar Invite'}</span>
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-2">
+          {invites.map((inv) => {
+            const exhausted = inv.usedCount >= inv.maxUses
+            const isCopied = copiedCode === inv.code
+            return (
+              <div
+                key={inv.code}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/55 px-3 py-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="font-mono-geist text-[11px] text-emerald-300 break-all">
+                      {inv.code}
+                    </code>
+                    {inv.label && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-neutral-200">
+                        {inv.label}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        inv.revoked
+                          ? 'bg-red-500/15 text-red-300 border border-red-500/30'
+                          : exhausted
+                            ? 'bg-neutral-500/15 text-neutral-400 border border-white/10'
+                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      }`}
+                    >
+                      {inv.revoked ? 'Revogado' : `${inv.usedCount}/${inv.maxUses} usos`}
+                    </span>
+                    {inv.usedByUids?.length > 0 && (
+                      <span className="font-mono-geist text-[10px] text-neutral-400">
+                        UIDs: {inv.usedByUids.map((id) => `#${id}`).join(', ')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void copyText(inv.code)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] text-white hover:bg-white/10"
+                  >
+                    {isCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                    <span>{isCopied ? 'Copiado' : 'Copiar'}</span>
+                  </button>
+                  {!inv.revoked && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeInvite(inv.code)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/15 px-2.5 py-1.5 text-[11px] text-red-300 hover:bg-red-500/25"
+                    >
+                      <Ban size={12} />
+                      <span>Revogar</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+          {!loading && invites.length === 0 && (
+            <div className="rounded-xl border border-dashed border-white/10 p-5 text-center text-xs text-neutral-500">
+              {isEn ? 'No invites created yet.' : 'Nenhum invite criado ainda. Crie o primeiro acima.'}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* SEÇÃO 3: CONFIGURAÇÃO DE E-MAIL E MENSAGEM DO CÓDIGO */}
+      <section className="echo-card rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Mail size={16} className="text-emerald-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                {isEn ? 'Email Server & Verification Message' : 'E-mail de Verificação & Mensagem Personalizada'}
+              </h2>
+              <p className="text-[11px] text-neutral-400">
+                {mailCfg?.configured
+                  ? `Modo ativo: ${mailCfg.mode.toUpperCase()} (${mailCfg.fromEmail || mailCfg.smtpUser})`
+                  : 'Configure SMTP (Gmail + Senha de App), Resend API ou Mailbox local.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMailPanel((v) => !v)}
+            className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10"
+          >
+            {showMailPanel ? 'Ocultar' : 'Configurar E-mail & Mensagem'}
+          </button>
+        </div>
+
+        {showMailPanel && (
+          <div className="space-y-3 pt-2 border-t border-white/10">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-neutral-400">Provedor de E-mail</span>
+                <select
+                  value={mailMode}
+                  onChange={(e) => setMailMode(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-2.5 text-white outline-none"
+                >
+                  <option value="smtp">SMTP (Gmail / Outlook / Host)</option>
+                  <option value="resend">Resend HTTP API</option>
+                  <option value="mailbox">Mailbox Teste Local</option>
+                </select>
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-neutral-400">Remetente (From)</span>
+                <input
+                  type="text"
+                  value={fromEmail}
+                  onChange={(e) => setFromEmail(e.target.value)}
+                  placeholder="EchoStatus <seuemail@gmail.com>"
+                  className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                />
+              </label>
+            </div>
+
+            {mailMode === 'smtp' && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4 text-xs">
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-neutral-400">SMTP Host</span>
+                  <input
+                    type="text"
+                    value={smtpHost}
+                    onChange={(e) => setSmtpHost(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-neutral-400">Porta (465 SSL / 587 TLS)</span>
+                  <input
+                    type="number"
+                    value={smtpPort}
+                    onChange={(e) => setSmtpPort(Number(e.target.value) || 465)}
+                    className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-neutral-400">Usuário SMTP</span>
+                  <input
+                    type="text"
+                    value={smtpUser}
+                    onChange={(e) => setSmtpUser(e.target.value)}
+                    placeholder="seuemail@gmail.com"
+                    className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-4">
+                  <span className="text-neutral-400">
+                    Senha de App SMTP {mailCfg?.hasSmtpPass ? '(já configurada — digite para trocar)' : ''}
+                  </span>
+                  <input
+                    type="password"
+                    value={smtpPass}
+                    onChange={(e) => setSmtpPass(e.target.value)}
+                    placeholder="Senha de App de 16 dígitos (Gmail)"
+                    className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                  />
+                </label>
+              </div>
+            )}
+
+            {mailMode === 'resend' && (
+              <label className="block space-y-1 text-xs">
+                <span className="text-neutral-400">
+                  Resend API Key {mailCfg?.hasResendKey ? '(já configurada — digite para trocar)' : ''}
+                </span>
+                <input
+                  type="password"
+                  value={resendKey}
+                  onChange={(e) => setResendKey(e.target.value)}
+                  placeholder="re_..."
+                  className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                />
+              </label>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-neutral-400">Assunto do e-mail (use {'{{CODE}}'})</span>
+                <input
+                  type="text"
+                  value={tplSubject}
+                  onChange={(e) => setTplSubject(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-neutral-400">Título de boas-vindas</span>
+                <input
+                  type="text"
+                  value={tplTitle}
+                  onChange={(e) => setTplTitle(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-white/10 bg-black/80 px-3 text-white outline-none"
+                />
+              </label>
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-neutral-400">Mensagem escrita no e-mail ao registrar</span>
+                <textarea
+                  rows={2}
+                  value={tplMessage}
+                  onChange={(e) => setTplMessage(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <input
+                  type="email"
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="E-mail destino para testar..."
+                  className="h-8 rounded-xl border border-white/10 bg-black/80 px-3 text-xs text-white outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSendTestMail()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  <Send size={12} />
+                  <span>Testar E-mail</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingMail}
+                onClick={() => void handleSaveMail()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
+              >
+                <Save size={12} />
+                <span>{savingMail ? 'Salvando...' : 'Salvar Config. de E-mail'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

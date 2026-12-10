@@ -1,0 +1,36 @@
+{
+  "name": "echostatus-desktop",
+  "version": "2.8.0",
+  "private": true,
+  "description": "EchoStatus Desktop — Letras Sincronizadas no Discord",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:electron": "tsc --noEmit && vite build && tsc -p tsconfig.electron.json && electron-builder --win dir",
+    "pack:dir": "vite build && tsc -p tsconfig.electron.json && electron-builder --win dir"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "cmdk": "1.1.1",
+    "lucide-react": "^0.564.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-router-dom": "^7.13.2",
+    "tailwind-merge": "^3.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.2.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "autoprefixer": "^10.4.20",
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
+    "tailwindcss": "^4.2.0",
+    "tw-animate-css": "1.3.3",
+    "typescript": "5.7.3",
+    "vite": "^8.0.2"
+  }
+}

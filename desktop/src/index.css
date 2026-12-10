@@ -1,0 +1,258 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --background: #000000;
+  --foreground: #fafafa;
+  --card: #0a0a0a;
+  --card-foreground: #fafafa;
+  --popover: #0a0a0a;
+  --popover-foreground: #fafafa;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #141414;
+  --secondary-foreground: #fafafa;
+  --muted: #141414;
+  --muted-foreground: #737373;
+  --accent: #141414;
+  --accent-foreground: #fafafa;
+  --border: #1a1a1a;
+  --sidebar: #050505;
+  --echo-accent: #ffffff;
+  --echo-secondary: #22c55e;
+  --echo-bloom-1: rgba(34, 197, 94, 0.14);
+  --echo-bloom-2: rgba(255, 255, 255, 0.06);
+  --echo-bloom-3: rgba(16, 185, 129, 0.09);
+  --echo-neon-rgb: 34, 197, 94;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    color: var(--foreground);
+    font-family: "Geist", "Segoe UI", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+  }
+  html:not(.echo-transparent),
+  html:not(.echo-transparent) body,
+  html:not(.echo-transparent) #root {
+    background-color: var(--background);
+  }
+  html.echo-transparent,
+  html.echo-transparent body,
+  html.echo-transparent #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+}
+
+.font-mono-geist {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.fundo-bloom {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--background);
+}
+
+.bloom-orb {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.bloom-1 {
+  width: 680px;
+  height: 680px;
+  top: -24%;
+  left: -14%;
+  background: radial-gradient(circle, var(--echo-bloom-1) 0%, transparent 68%);
+}
+
+.bloom-2 {
+  width: 580px;
+  height: 580px;
+  top: 22%;
+  right: -14%;
+  background: radial-gradient(circle, var(--echo-bloom-3) 0%, transparent 68%);
+}
+
+.bloom-3 {
+  width: 500px;
+  height: 500px;
+  bottom: -22%;
+  left: 30%;
+  background: radial-gradient(circle, var(--echo-bloom-2) 0%, transparent 68%);
+}
+
+.bloom-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 50px 50px;
+  mask-image: radial-gradient(ellipse 75% 75% at 50% 45%, black 35%, transparent 100%);
+}
+
+@keyframes flutuar {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.52;
+  }
+  50% {
+    transform: translate3d(18px, -24px, 0) scale(1.06);
+    opacity: 0.85;
+  }
+}
+
+@keyframes echoPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eqBounce {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-page-in {
+  animation: echoPageIn 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes bigUpdateBounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.35));
+  }
+  45% {
+    transform: translateY(-5px) scale(1.06);
+    filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.8));
+  }
+}
+
+.big-update-letter {
+  display: inline-block;
+  color: #facc15;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.45);
+  animation: bigUpdateBounce 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqBounce 0.9s ease-in-out infinite;
+}
+
+.borda-neon {
+  border-color: rgba(var(--echo-neon-rgb), 0.38);
+  box-shadow:
+    0 0 18px rgba(var(--echo-neon-rgb), 0.14),
+    inset 0 0 12px rgba(var(--echo-neon-rgb), 0.04);
+}
+
+.texto-neon {
+  color: var(--echo-secondary);
+  text-shadow: 0 0 18px rgba(var(--echo-neon-rgb), 0.45);
+}
+
+.echo-card {
+  background: rgba(10, 10, 10, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.echo-card:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Modo Jogo / Anti-Lag: remove blurs do compositor GPU e animacoes continuas */
+html[data-perf='game'] [class*='backdrop-blur'] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-perf='game'] .fundo-bloom .bloom-orb {
+  display: none !important;
+}
+
+html[data-perf='game'] .big-update-letter,
+html[data-perf='game'] .eq-bar,
+html[data-perf='game'] .animate-pulse {
+  animation: none !important;
+}
+
+html[data-perf='game'] .echo-card {
+  transition: none !important;
+}
+
+/* Modo Streamer / Privacidade: embaça dados sensíveis (IDs, @users, tokens, contas) */
+html[data-streamer='on'] .streamer-sensitive {
+  filter: blur(6px);
+  user-select: none;
+  pointer-events: none;
+  transition: filter 150ms ease;
+}

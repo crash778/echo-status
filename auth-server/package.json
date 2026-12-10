@@ -1,0 +1,14 @@
+{
+  "name": "echostatus-auth-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Online auth, UID, 48-hex invite, HWID session, and 6-digit email verification backend for EchoStatus.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

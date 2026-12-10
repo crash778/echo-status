@@ -1,0 +1,13 @@
+name = "echostatus-auth"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "echostatus-auth-db"
+database_id = "SUBSTITUA-PELO-ID-DO-D1"
+
+[vars]
+ECHO_MAIL_FROM = "EchoStatus <no-reply@seudominio.com>"
+ECHO_EMAIL_SUBJECT = "EchoStatus — Código de verificação: {{CODE}}"
+ECHO_EMAIL_MESSAGE = "Sua conta foi criada com sucesso! Digite o código de 6 dígitos abaixo no aplicativo para verificar seu e-mail e liberar seu acesso."
