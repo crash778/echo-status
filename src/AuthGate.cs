@@ -73,7 +73,7 @@ namespace DiscordLyricsStatus
     /// </summary>
     public static class AuthGate
     {
-        public const string DefaultServerUrl = "http://127.0.0.1:47890";
+        public const string DefaultServerUrl = "https://echostatus-auth.onrender.com";
         public const string OwnerDiscordContact = "crashvh.";
         private static readonly Regex Hex48Regex = new Regex("^[0-9a-f]{48}$", RegexOptions.Compiled);
         private static readonly Regex Code6Regex = new Regex("^\\d{6}$", RegexOptions.Compiled);
