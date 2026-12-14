@@ -21,6 +21,28 @@ namespace DiscordLyricsStatus
         {
             new ChangelogEntry
             {
+                Version = "v2.8.3",
+                Date = "2026-12-13",
+                BigUpdate = true,
+                Added = new[]
+                {
+                    "Suporte universal a sites de imagem no Rich Presence (Pinterest, Imgur, Google Images, GitHub, Reddit, Tenor, Giphy e links genericos) + upload direto de imagens locais do PC",
+                    "Multiplos cargos simultaneos por usuario e atribuicao em massa pelo Painel DEV",
+                    "Card direto de Musica Automatica na tela Visao Geral"
+                },
+                Changed = new[]
+                {
+                    "Auto-login (Lembre de mim) agora aguarda o despertar do servidor com retry automatico e nao perde a sessao ao abrir o app",
+                    "Registro sem necessidade de codigo de 6 digitos por padrao (mensagem de boas-vindas direta, mantendo SMTP/Resend opcional)",
+                    "Interface mais limpa sem popups de ajuda flutuantes e sem excesso de banners/textos; anuncios dispensados nao reaparecem apos reiniciar"
+                },
+                Removed = new[]
+                {
+                    "Tooltips flutuantes globais e blocos redundantes na tela principal"
+                }
+            },
+            new ChangelogEntry
+            {
                 Version = "v2.8.2",
                 Date = "2026-12-10",
                 BigUpdate = false,

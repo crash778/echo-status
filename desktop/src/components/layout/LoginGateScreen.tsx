@@ -37,6 +37,7 @@ export function LoginGateScreen() {
 
   const [mode, setMode] = useState<AuthMode>('login')
   const [isDevBuild, setIsDevBuild] = useState(false)
+  const [requiresEmailCode, setRequiresEmailCode] = useState(false)
   const [ownerDiscord, setOwnerDiscord] = useState('crashvh.')
 
   // Login fields
@@ -75,6 +76,7 @@ export function LoginGateScreen() {
         if (res.data.serverStatus && res.data.serverStatus.reachable && !res.data.serverStatus.hasOwner) {
           setMode('bootstrap-owner')
         }
+        setRequiresEmailCode(Boolean(res.data.serverStatus?.requiresEmailCode))
         if (res.data.ownerDiscord) setOwnerDiscord(res.data.ownerDiscord)
       }
     } catch {
@@ -331,7 +333,7 @@ export function LoginGateScreen() {
       <div className="app-drag fixed top-0 left-0 right-0 z-20 flex h-11 items-center justify-between px-4">
         <div className="flex items-center gap-2 text-xs text-neutral-500">
           <Music2 size={14} className="text-emerald-400" />
-          <span className="font-medium tracking-wide text-neutral-400">EchoStatus v2.8</span>
+          <span className="font-medium tracking-wide text-neutral-400">EchoStatus v2.8.3</span>
         </div>
         <div className="app-no-drag flex items-center gap-1">
           <button
@@ -381,9 +383,13 @@ export function LoginGateScreen() {
                   ? 'Confirm your email with the 6-digit verification code.'
                   : 'Confirme seu e-mail com o código de 6 dígitos.'
                 : mode === 'register'
-                  ? isEn
-                    ? 'Create your account with an Invite code and email verification.'
-                    : 'Crie sua conta usando um Invite válido e confirmação por e-mail.'
+                  ? requiresEmailCode
+                    ? isEn
+                      ? 'Create your account with an Invite code and email verification.'
+                      : 'Crie sua conta usando um Invite válido e confirmação por e-mail.'
+                    : isEn
+                      ? 'Create your account with an Invite code.'
+                      : 'Crie sua conta usando um Invite válido.'
                   : isEn
                     ? 'Sign in with your account (Remember-Me binds to this PC HWID).'
                     : 'Entre na sua conta para liberar o EchoStatus.'}
@@ -545,7 +551,13 @@ export function LoginGateScreen() {
 
             <div className="space-y-1">
               <label className="block text-xs font-medium text-neutral-300">
-                {isEn ? 'Email (for 6-digit verification)' : 'E-mail (para receber o código de verificação)'}
+                {requiresEmailCode
+                  ? isEn
+                    ? 'Email (for 6-digit verification)'
+                    : 'E-mail (para receber o código de verificação)'
+                  : isEn
+                    ? 'Email'
+                    : 'E-mail'}
               </label>
               <input
                 type="email"
@@ -629,8 +641,16 @@ export function LoginGateScreen() {
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-black/30 border-t-black" />
               ) : (
                 <>
-                  <Mail size={15} />
-                  <span>{isEn ? 'Send 6-Digit Verification Code' : 'Enviar Código de 6 Dígitos no E-mail'}</span>
+                  {requiresEmailCode ? <Mail size={15} /> : <UserPlus size={15} />}
+                  <span>
+                    {requiresEmailCode
+                      ? isEn
+                        ? 'Send 6-Digit Verification Code'
+                        : 'Enviar Código de 6 Dígitos no E-mail'
+                      : isEn
+                        ? 'Create Account & Sign In'
+                        : 'Criar Conta e Entrar'}
+                  </span>
                 </>
               )}
             </button>

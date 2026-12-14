@@ -52,15 +52,6 @@ export function NavegacaoSuperior() {
           </kbd>
         </button>
 
-        {/* Pill UID Logado */}
-        {state?.currentUser && state.currentUser.uid >= 0 && (
-          <div
-            title={`${state.currentUser.username} (${state.currentUser.email})`}
-            className="streamer-sensitive hidden sm:flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 font-mono-geist text-[11px] font-semibold text-violet-200"
-          >
-            <span>UID #{state.currentUser.uid}</span>
-          </div>
-        )}
 
         {/* Pill Online / Status */}
         <div

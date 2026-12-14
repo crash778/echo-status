@@ -21,7 +21,6 @@ import {
   Send,
   Settings2,
   Shield,
-  ShieldCheck,
   SlidersHorizontal,
   Terminal,
   Trash2,
@@ -551,10 +550,6 @@ export function ChatPage() {
                     : localizeBackendText(chatInfo?.status, lang) || t.chat.reconnectingBadge}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/50 px-2 py-0.5 text-[10px] font-medium text-neutral-300">
-                <ShieldCheck size={11} className="texto-neon" />
-                <span>{t.chat.encryptedBadge}</span>
-              </span>
               {roomLocked && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                   <Lock size={10} />
@@ -562,7 +557,6 @@ export function ChatPage() {
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-neutral-400">{t.chat.subtitle}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

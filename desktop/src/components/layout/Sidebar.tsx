@@ -47,21 +47,22 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
   const myRole = (state?.chat?.myRole || '').toLowerCase()
   const authRole = (state?.currentUser?.role || '').toLowerCase()
+  const authRoles = (state?.currentUser?.roles || (authRole ? [authRole] : [])).map((r) => r.toLowerCase())
   const canSeeDevCategory = Boolean(
     state?.isRootOwner ||
       state?.hasDevAccess ||
       state?.currentUser?.uid === 0 ||
       state?.currentUser?.isOwner ||
-      authRole === 'dev' ||
-      authRole === 'dono',
+      authRoles.includes('dev') ||
+      authRoles.includes('dono'),
   )
   const isStaffUser = Boolean(
     canSeeDevCategory ||
       myRole === 'dono' ||
       myRole === 'adm' ||
       myRole === 'staff' ||
-      authRole === 'adm' ||
-      authRole === 'staff',
+      authRoles.includes('adm') ||
+      authRoles.includes('staff'),
   )
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -89,7 +90,6 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
                   lang === 'en'
                     ? 'Exclusive DEV panel: manage names, roles, UIDs, invites and email verification'
                     : 'Categoria exclusiva DEV: troque nomes, cargos, UIDs, gere invites e configure e-mails',
-                liveTag: 'DEV',
               },
             ],
           },
@@ -332,13 +332,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
                             {(item.badge ?? 0) > 99 ? '99+' : item.badge}
                           </span>
                         )}
-                        {!collapsed && 'liveTag' in item && item.liveTag && (
-                          <span className="rounded-full bg-red-500/20 px-1.5 py-0.5 font-mono-geist text-[9px] font-bold text-red-300 border border-red-500/40 animate-pulse">
-                            {item.liveTag}
-                          </span>
-                        )}
-                        {collapsed && (('badge' in item && (item.badge ?? 0) > 0) || ('liveTag' in item && item.liveTag)) && (
-                          <span className={`absolute right-2 top-2 h-2 w-2 rounded-full ${'liveTag' in item && item.liveTag ? 'bg-red-400 animate-pulse' : 'bg-emerald-400'}`} />
+                        {collapsed && 'badge' in item && (item.badge ?? 0) > 0 && (
+                          <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-400" />
                         )}
                         {!collapsed && active && (
                           <ChevronRight size={14} className="text-neutral-500 opacity-80" />

@@ -96,7 +96,7 @@ if (Test-Path -LiteralPath $desktopLauncherSource) {
     $distZipName = if ($DevBuild) { 'EchoStatusDevDesktop.zip' } else { 'EchoStatusDesktop.zip' }
     $distZipPath = Join-Path $distDir $distZipName
     $pkgJsonPath = Join-Path $root 'desktop\package.json'
-    $appVerStr = '2.8.2'
+    $appVerStr = '2.8.3'
     if (Test-Path -LiteralPath $pkgJsonPath) {
         try {
             $pkgObj = Get-Content -LiteralPath $pkgJsonPath -Raw | ConvertFrom-Json

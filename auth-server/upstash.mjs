@@ -19,6 +19,8 @@ export function createUpstashPersistence({
   const prefix = normalizeKeyPrefix(keyPrefix)
   const dbKey = `${prefix}:db`
   const mailKey = `${prefix}:mail`
+  const rpcImagePrefix = `${prefix}:rpcimg:`
+  const RPC_IMAGE_TTL_SEC = 60 * 60 * 24 * 180
 
   async function execCommand(args, retries = 2) {
     let lastErr = null
@@ -76,6 +78,19 @@ export function createUpstashPersistence({
     },
     async saveMailConfig(cfg) {
       await execCommand(['SET', mailKey, JSON.stringify(cfg)])
+    },
+    async saveRpcImage(id, payload) {
+      const cleanId = String(id || '').trim().toLowerCase()
+      if (!cleanId) return
+      await execCommand(['SET', `${rpcImagePrefix}${cleanId}`, JSON.stringify(payload), 'EX', String(RPC_IMAGE_TTL_SEC)])
+    },
+    async loadRpcImage(id) {
+      const cleanId = String(id || '').trim().toLowerCase()
+      if (!cleanId) return null
+      const raw = await execCommand(['GET', `${rpcImagePrefix}${cleanId}`])
+      if (raw == null || raw === '') return null
+      if (typeof raw === 'object') return raw
+      return JSON.parse(String(raw))
     },
   }
 }

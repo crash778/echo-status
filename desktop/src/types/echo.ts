@@ -166,6 +166,7 @@ export interface ChatSummary {
   lastPreview: string
   auditRetentionDays?: number
   announcement?: ChatAnnouncementItem | null
+  dismissedAnnouncementKeys?: string[]
   peers?: ChatPeerItem[]
   auditLog?: ChatAuditEntryItem[]
 }
@@ -183,6 +184,7 @@ export interface AuthUserInfo {
   isVerified: boolean
   isOwner: boolean
   role: string
+  roles?: string[]
   hasTrustedHwid: boolean
   trustedHwidPreview: string
   inviteUsed: string
@@ -195,6 +197,8 @@ export interface AuthServerStatus {
   reachable: boolean
   hasOwner: boolean
   mailConfigured: boolean
+  welcomeOnly?: boolean
+  requiresEmailCode?: boolean
   serverUrl: string
   error?: string
 }
@@ -716,6 +720,23 @@ export interface ClearDmStatus {
   history: ClearDmHistoryItem[]
 }
 
+export interface ResolvedRpcImageResult {
+  url: string
+  resolved: boolean
+  isDirectImage: boolean
+  reason?: string
+}
+
+export interface RpcUploadImageResult {
+  ok: boolean
+  canceled?: boolean
+  url?: string
+  fileName?: string
+  mimeType?: string
+  bytes?: number
+  error?: string
+}
+
 export interface RpcStatusView {
   connected: boolean
   connecting: boolean
@@ -811,6 +832,8 @@ declare global {
         restart: () => Promise<RpcStatusView | null>
         fetchAppInfo: (appId: string) => Promise<RpcAppInfo>
         resolveImageUrl?: (url: string) => Promise<string>
+        resolveImageUrlDetailed?: (url: string) => Promise<ResolvedRpcImageResult>
+        pickAndUploadImage?: () => Promise<RpcUploadImageResult>
         syncContext: (ctx: RpcPlaybackContext) => void
         onStatus: (cb: (status: RpcStatusView) => void) => () => void
       }

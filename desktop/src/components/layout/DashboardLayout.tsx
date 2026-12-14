@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { DownloadCloud, Megaphone, X } from 'lucide-react'
 import { useEcho } from '@/context/EchoContext'
+import { api } from '@/lib/api'
 import { AccountPickerModal } from '@/components/layout/AccountPickerModal'
 import { CommandPalette } from '@/components/layout/CommandPalette'
 import { DevAccessGateScreen } from '@/components/layout/DevAccessGateScreen'
@@ -13,12 +14,43 @@ import { NavegacaoSuperior } from '@/components/layout/NavegacaoSuperior'
 import { RoleBadge } from '@/components/ui/RoleBadge'
 import { Sidebar } from '@/components/layout/Sidebar'
 
+const DISMISSED_ANN_KEY = 'echo.dismissedAnnouncement'
+const DISMISSED_UPDATE_KEY = 'echo.dismissedUpdateVersion'
+
+function readDismissed(key: string): string {
+  try {
+    return window.localStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeDismissed(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    // localStorage indisponivel: fica dispensado so nesta sessao
+  }
+}
+
+// Um anuncio novo (id, horario ou texto diferente) volta a aparecer; o mesmo anuncio fica fechado entre reinicios.
+function buildAnnouncementKey(ann?: { id?: string; sentAtMs?: number; text?: string } | null): string {
+  if (!ann) return ''
+  return `${ann.id || ''}|${ann.sentAtMs || 0}|${(ann.text || '').slice(0, 64)}`
+}
+
 export function DashboardLayout() {
-  const { booting, authenticated, state, t, updateState, applyAndRestartUpdate } = useEcho()
+  const { booting, authenticated, state, t, updateState, refreshState, applyAndRestartUpdate } = useEcho()
   const location = useLocation()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [dismissedVersion, setDismissedVersion] = useState('')
-  const [dismissedAnnId, setDismissedAnnId] = useState('')
+  const [dismissedVersion, setDismissedVersion] = useState(() => readDismissed(DISMISSED_UPDATE_KEY))
+  const [dismissedAnnId, setDismissedAnnId] = useState(() => readDismissed(DISMISSED_ANN_KEY))
+  const announcementKey = buildAnnouncementKey(state?.chat?.announcement)
+  const isAnnouncementDismissed = Boolean(
+    announcementKey &&
+      (dismissedAnnId === announcementKey ||
+        (state?.chat?.dismissedAnnouncementKeys || []).includes(announcementKey)),
+  )
 
   const activeAccount = state?.accounts.find(
     (a) => state.activeAccount && a.name.toLowerCase() === state.activeAccount.toLowerCase(),
@@ -135,7 +167,7 @@ export function DashboardLayout() {
         <NavegacaoSuperior />
         {state?.chat?.announcement?.active &&
           state.chat.announcement.text &&
-          dismissedAnnId !== state.chat.announcement.id && (
+          !isAnnouncementDismissed && (
             <div className="flex items-center justify-between gap-3 border-b border-amber-400/35 bg-gradient-to-r from-amber-500/18 via-blue-500/12 to-black/75 px-6 py-2 text-xs text-white shadow-sm animate-in fade-in-0 duration-200">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-amber-400/45 bg-amber-500/20 text-amber-300">
@@ -151,7 +183,11 @@ export function DashboardLayout() {
               </div>
               <button
                 type="button"
-                onClick={() => setDismissedAnnId(state.chat?.announcement?.id || 'dismissed')}
+                onClick={() => {
+                  setDismissedAnnId(announcementKey)
+                  writeDismissed(DISMISSED_ANN_KEY, announcementKey)
+                  void api.dismissChatAnnouncement(announcementKey).then(() => refreshState()).catch(() => {})
+                }}
                 className="shrink-0 rounded-lg p-1 text-neutral-300 hover:bg-white/10 hover:text-white"
                 title="Fechar aviso"
               >
@@ -177,7 +213,10 @@ export function DashboardLayout() {
               )}
               <button
                 type="button"
-                onClick={() => setDismissedVersion(updateState.latestVersion)}
+                onClick={() => {
+                  setDismissedVersion(updateState.latestVersion)
+                  writeDismissed(DISMISSED_UPDATE_KEY, updateState.latestVersion)
+                }}
                 className="rounded-lg p-1 text-emerald-300/70 hover:bg-white/10 hover:text-white"
               >
                 <X size={14} />

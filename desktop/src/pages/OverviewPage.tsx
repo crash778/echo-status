@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Activity,
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  Code2,
   Cpu,
   Disc3,
   Eraser,
@@ -16,8 +14,6 @@ import {
   Play,
   Radio,
   RefreshCw,
-  Shield,
-  Terminal,
   Timer,
 } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -123,96 +119,9 @@ export function OverviewPage() {
 
   const localizedLyricNote = localizeBackendText(state?.lyricSourceNote, lang)
   const localizedPauseNote = localizeBackendText(state?.pauseNote, lang)
-  const myRole = (state?.chat?.myRole || '').toLowerCase()
-  const authRole = (state?.currentUser?.role || '').toLowerCase()
-  const canAccessDev = Boolean(
-    state?.isRootOwner ||
-      state?.hasDevAccess ||
-      state?.currentUser?.uid === 0 ||
-      state?.currentUser?.isOwner ||
-      authRole === 'dev' ||
-      authRole === 'dono',
-  )
-  const isStaff = Boolean(
-    canAccessDev ||
-      myRole === 'dono' ||
-      myRole === 'adm' ||
-      myRole === 'staff' ||
-      authRole === 'adm' ||
-      authRole === 'staff',
-  )
 
   return (
     <div className="space-y-5">
-      {/* Canal DEV / Staff Acesso Rápido no Topo */}
-      {(canAccessDev || isStaff) && (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
-            canAccessDev
-              ? 'border-violet-500/45 bg-violet-500/12'
-              : 'border-amber-500/35 bg-amber-500/10'
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            {canAccessDev ? (
-              <Code2 size={20} className="mt-0.5 shrink-0 text-violet-300" />
-            ) : (
-              <Shield size={20} className="mt-0.5 shrink-0 text-amber-300" />
-            )}
-            <div>
-              <div className="text-sm font-bold text-white">
-                {canAccessDev
-                  ? lang === 'en'
-                    ? state?.isDevBuild
-                      ? 'EchoStatus DEV Build v2.8.2 Active'
-                      : 'DEV Control Panel Unlocked'
-                    : state?.isDevBuild
-                      ? 'EchoStatus DEV Build v2.8.2 Ativo'
-                      : 'Categoria DEV Liberada'
-                  : lang === 'en'
-                    ? 'Staff Control & Logs Available'
-                    : 'Categoria Staff & Logs Liberada'}
-              </div>
-              <p className="mt-0.5 text-xs text-neutral-300">
-                {canAccessDev
-                  ? lang === 'en'
-                    ? 'Exclusive DEV Panel (edit names, assign roles, change UIDs, create invites) + Staff tools.'
-                    : 'Acesso direto ao Painel DEV (trocar nomes, colocar cargos, mudar UIDs e criar invites) + Logs da Staff.'
-                  : lang === 'en'
-                    ? 'Inspect moderation audit logs, engine logs and live Call Monitor.'
-                    : 'Acesse todas as logs administrativas, erros do sistema e Monitor de Calls.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {canAccessDev && (
-              <Link
-                to="/dev-lab"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/60 bg-violet-500/25 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-500/35"
-              >
-                <Code2 size={13} />
-                <span>{lang === 'en' ? 'DEV Panel' : 'Painel DEV'}</span>
-              </Link>
-            )}
-            <Link
-              to="/staff-logs"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
-            >
-              <Shield size={13} />
-              <span>{lang === 'en' ? 'Staff Logs' : 'Logs da Staff'}</span>
-            </Link>
-            <Link
-              to="/monitor"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
-            >
-              <Radio size={13} />
-              <span>{lang === 'en' ? 'Call Monitor' : 'Monitor de Calls'}</span>
-            </Link>
-          </div>
-        </div>
-      )}
-
       {/* Alerta se houver status manual ativo no Discord */}
       {state?.blockedByExistingStatus && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 animate-in fade-in-0 slide-in-from-top-2">
@@ -439,22 +348,35 @@ export function OverviewPage() {
 
         {/* Coluna de Cards Rapidos */}
         <div className="grid gap-3">
-          <div className="echo-card rounded-2xl p-4 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => void togglePause()}
+            className="echo-card rounded-2xl p-4 flex items-center justify-between text-left"
+          >
             <div>
               <div className="text-[11px] text-neutral-500 uppercase tracking-wider">
-                {t.overview.discordUpdates}
+                {lang === 'en' ? 'Auto Music' : 'Música Automática'}
               </div>
-              <div className="mt-1 font-mono-geist text-2xl font-bold text-white">
-                {state?.updatesSent ?? 0}
-              </div>
-              <div className="text-[11px] text-neutral-500">
-                {t.overview.allTimePlays(state?.totalPlaysRecorded ?? 0)}
+              <div className="mt-1 text-sm font-semibold text-white">
+                {state?.paused
+                  ? lang === 'en'
+                    ? 'Paused'
+                    : 'Pausada'
+                  : lang === 'en'
+                    ? 'Active'
+                    : 'Ativa'}
               </div>
             </div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5">
-              <Activity size={18} className="texto-neon" />
+            <div
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
+                !state?.paused
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                  : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {state?.paused ? <Pause size={17} /> : <Play size={17} />}
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -469,7 +391,6 @@ export function OverviewPage() {
               <div className="mt-1 text-sm font-semibold text-white">
                 {state?.config.EcoMode ? t.overview.enabled : t.overview.disabled}
               </div>
-              <div className="text-[11px] text-neutral-500">{t.overview.cpuSaverHint}</div>
             </div>
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
@@ -495,15 +416,15 @@ export function OverviewPage() {
               <div className="mt-1 text-sm font-semibold text-white">
                 {state?.config.AutoTranslateLyrics ? t.overview.autoLabel : t.overview.originalLabel}
               </div>
-              <div className="text-[11px] text-neutral-500">
-                {state?.autoPauseRemainingSec
-                  ? t.overview.autoPauseIn(formatSec(state.autoPauseRemainingSec))
-                  : !state?.config.AutoTranslateLyrics && state?.config.AutoTranslateChineseOnly !== false
-                    ? lang === 'en'
-                      ? 'Chinese Only: AUTO · Click for all'
-                      : 'Só Chinês: AUTO · Clique p/ tudo'
-                    : t.overview.clickToToggle}
-              </div>
+              {(state?.autoPauseRemainingSec || (!state?.config.AutoTranslateLyrics && state?.config.AutoTranslateChineseOnly !== false)) && (
+                <div className="text-[11px] text-neutral-500">
+                  {state?.autoPauseRemainingSec
+                    ? t.overview.autoPauseIn(formatSec(state.autoPauseRemainingSec))
+                    : lang === 'en'
+                      ? 'Chinese Only: AUTO'
+                      : 'Só Chinês: AUTO'}
+                </div>
+              )}
             </div>
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
@@ -537,10 +458,8 @@ export function OverviewPage() {
               </div>
               <div className="mt-0.5 truncate text-xs text-neutral-400">
                 {wrappedStats?.topTrackTitle
-                  ? `#1 ${wrappedStats.topTrackTitle} · ${wrappedStats.totalPlays} ${lang === 'en' ? 'plays' : 'reproduções'}`
-                  : lang === 'en'
-                    ? `${wrappedStats?.totalPlays ?? state?.totalPlaysRecorded ?? 0} tracks recorded`
-                    : `${wrappedStats?.totalPlays ?? state?.totalPlaysRecorded ?? 0} faixas registradas`}
+                  ? `#1 ${wrappedStats.topTrackTitle}`
+                  : `${wrappedStats?.totalPlays ?? state?.totalPlaysRecorded ?? 0} ${lang === 'en' ? 'tracks' : 'faixas'}`}
               </div>
               {wrappedStats?.topGameName && (
                 <div className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-sky-300/90">
@@ -573,37 +492,11 @@ export function OverviewPage() {
                   {lang === 'en' ? 'online' : 'online'}
                 </span>
               </div>
-              <div className="mt-0.5 truncate text-xs text-neutral-400">
-                {lang === 'en'
-                  ? 'See who is playing games, listening to music, and Discord handles'
-                  : 'Veja quem está jogando, ouvindo música e os comandos do chat'}
-              </div>
             </div>
           </div>
           <ArrowRight size={16} className="shrink-0 text-neutral-500 transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
         </Link>
       </div>
-
-      {/* Feed de Atividade */}
-      <section className="echo-card rounded-2xl p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <Terminal size={14} className="text-neutral-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-            {t.overview.recentActivity}
-          </h2>
-        </div>
-        <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-white/10 bg-black/70 p-3 font-mono-geist text-xs">
-          {(state?.logs && state.logs.length > 0) ? (
-            [...state.logs].reverse().slice(0, 12).map((line, i) => (
-              <div key={`${i}-${line}`} className="text-neutral-300 leading-relaxed">
-                {line}
-              </div>
-            ))
-          ) : (
-            <div className="text-neutral-600">{t.overview.noLogsYet}</div>
-          )}
-        </div>
-      </section>
     </div>
   )
 }

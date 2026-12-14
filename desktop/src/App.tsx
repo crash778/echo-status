@@ -2,7 +2,6 @@ import { Suspense, lazy } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { EchoProvider } from '@/context/EchoContext'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
-import { GlobalHelpTooltip } from '@/components/ui/GlobalHelpTooltip'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { MusicCardOverlayPage } from '@/pages/MusicCardOverlayPage'
 import { FloatingLyricsOverlayPage } from '@/pages/FloatingLyricsOverlayPage'
@@ -97,7 +96,6 @@ export function App() {
             </Routes>
           </Suspense>
       </HashRouter>
-      <GlobalHelpTooltip />
     </EchoProvider>
   )
 }

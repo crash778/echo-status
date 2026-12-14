@@ -18,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   Type,
+  Upload,
   Zap,
 } from 'lucide-react'
 import { useEcho } from '@/context/EchoContext'
@@ -74,22 +75,55 @@ export function RpcPage() {
   const [musicOvOpen, setMusicOvOpen] = useState(false)
   const [resolvedLargePreview, setResolvedLargePreview] = useState('')
   const [resolvedSmallPreview, setResolvedSmallPreview] = useState('')
+  const [largeMetaState, setLargeMetaState] = useState<{ resolving: boolean; isDirect: boolean; reason: string }>({
+    resolving: false,
+    isDirect: true,
+    reason: '',
+  })
+  const [smallMetaState, setSmallMetaState] = useState<{ resolving: boolean; isDirect: boolean; reason: string }>({
+    resolving: false,
+    isDirect: true,
+    reason: '',
+  })
+  const [uploadingTarget, setUploadingTarget] = useState<'large' | 'small' | null>(null)
 
   useEffect(() => {
     const raw = form.imagemUrl.trim()
     if (!raw || !/^https?:\/\//i.test(raw)) {
       setResolvedLargePreview('')
+      setLargeMetaState({ resolving: false, isDirect: true, reason: '' })
       return
     }
     let cancelled = false
+    setLargeMetaState((prev) => ({ ...prev, resolving: true, reason: '' }))
     const timer = window.setTimeout(() => {
-      void window.electronAPI?.rpc?.resolveImageUrl?.(raw).then((res) => {
-        if (!cancelled && res && res !== raw) {
-          setResolvedLargePreview(res)
-        } else if (!cancelled) {
-          setResolvedLargePreview('')
-        }
-      }).catch(() => {})
+      const detailedFn = window.electronAPI?.rpc?.resolveImageUrlDetailed
+      if (detailedFn) {
+        void detailedFn(raw)
+          .then((res) => {
+            if (cancelled) return
+            setResolvedLargePreview(res?.url && res.url !== raw ? res.url : '')
+            setLargeMetaState({
+              resolving: false,
+              isDirect: Boolean(res?.isDirectImage ?? true),
+              reason: res?.reason || '',
+            })
+          })
+          .catch(() => {
+            if (!cancelled) setLargeMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+      } else {
+        void window.electronAPI?.rpc
+          ?.resolveImageUrl?.(raw)
+          .then((res) => {
+            if (cancelled) return
+            setResolvedLargePreview(res && res !== raw ? res : '')
+            setLargeMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+          .catch(() => {
+            if (!cancelled) setLargeMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+      }
     }, 350)
     return () => {
       cancelled = true
@@ -101,23 +135,75 @@ export function RpcPage() {
     const raw = form.smallImagemUrl.trim()
     if (!raw || !/^https?:\/\//i.test(raw)) {
       setResolvedSmallPreview('')
+      setSmallMetaState({ resolving: false, isDirect: true, reason: '' })
       return
     }
     let cancelled = false
+    setSmallMetaState((prev) => ({ ...prev, resolving: true, reason: '' }))
     const timer = window.setTimeout(() => {
-      void window.electronAPI?.rpc?.resolveImageUrl?.(raw).then((res) => {
-        if (!cancelled && res && res !== raw) {
-          setResolvedSmallPreview(res)
-        } else if (!cancelled) {
-          setResolvedSmallPreview('')
-        }
-      }).catch(() => {})
+      const detailedFn = window.electronAPI?.rpc?.resolveImageUrlDetailed
+      if (detailedFn) {
+        void detailedFn(raw)
+          .then((res) => {
+            if (cancelled) return
+            setResolvedSmallPreview(res?.url && res.url !== raw ? res.url : '')
+            setSmallMetaState({
+              resolving: false,
+              isDirect: Boolean(res?.isDirectImage ?? true),
+              reason: res?.reason || '',
+            })
+          })
+          .catch(() => {
+            if (!cancelled) setSmallMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+      } else {
+        void window.electronAPI?.rpc
+          ?.resolveImageUrl?.(raw)
+          .then((res) => {
+            if (cancelled) return
+            setResolvedSmallPreview(res && res !== raw ? res : '')
+            setSmallMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+          .catch(() => {
+            if (!cancelled) setSmallMetaState({ resolving: false, isDirect: true, reason: '' })
+          })
+      }
     }, 350)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
   }, [form.smallImagemUrl])
+
+  const handlePickLocalImage = async (target: 'large' | 'small') => {
+    const picker = window.electronAPI?.rpc?.pickAndUploadImage
+    if (!picker) return
+    setUploadingTarget(target)
+    try {
+      const res = await picker()
+      if (!res || res.canceled) return
+      if (!res.ok || !res.url) {
+        notify(
+          res.error || (isEn ? 'Failed to upload image from PC.' : 'Não foi possível enviar a imagem do PC.'),
+          'error',
+        )
+        return
+      }
+      const nextForm: RpcConfig =
+        target === 'large'
+          ? { ...form, imagemUrl: res.url }
+          : { ...form, smallImagemUrl: res.url }
+      setForm(nextForm)
+      const saved = await saveRpcConfig(nextForm)
+      if (saved) setForm(saved.config)
+      notify(
+        isEn ? 'PC image uploaded and applied to Rich Presence!' : 'Imagem do PC enviada e aplicada no Rich Presence!',
+        'ok',
+      )
+    } finally {
+      setUploadingTarget(null)
+    }
+  }
 
   useEffect(() => {
     void api.getGamesConfig().then((res) => {
@@ -264,7 +350,7 @@ export function RpcPage() {
 
   const resolvePreviewText = (raw: string) =>
     String(raw || '')
-      .replace(/\{\{versao\}\}/gi, '2.8.2')
+      .replace(/\{\{versao\}\}/gi, '2.8.3')
       .replace(/\{\{musica\}\}/gi, state?.trackName || (isEn ? 'Track Name' : 'Nome da Música'))
       .replace(/\{\{artista\}\}/gi, state?.artistName || (isEn ? 'Artist' : 'Artista'))
       .replace(/\{\{album\}\}/gi, state?.albumName || (isEn ? 'Album' : 'Álbum'))
@@ -342,11 +428,6 @@ export function RpcPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-white">Discord Rich Presence</h1>
-          <p className="text-xs text-neutral-400">
-            {isEn
-              ? 'BrunnoClear-style Rich Presence over local Discord IPC — live music, lyrics, custom images, and buttons.'
-              : 'Card oficial de Rich Presence via pipe IPC do Discord (estilo BrunnoClear) com música/letras ao vivo, imagens e botões.'}
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -691,8 +772,8 @@ export function RpcPage() {
                 <h2 className="text-sm font-semibold text-white">{isEn ? 'Images' : 'Imagens'}</h2>
                 <p className="text-xs text-neutral-400">
                   {isEn
-                    ? 'Direct HTTPS image, Pinterest pin (pinterest.com / pin.it), Imgur, Tenor/Giphy, or blank for App icon.'
-                    : 'Link direto https://, pin do Pinterest (pinterest.com / pin.it), Imgur, Tenor/Giphy ou vazio para ícone do app.'}
+                    ? 'Paste ANY image website link (Pinterest, Google Images, Imgur, X, Tenor, etc.), direct URL, or upload from your PC.'
+                    : 'Cole link de qualquer site de imagem (Pinterest, Google Imagens, Imgur, X, Tenor, blogs, etc.), URL direta ou escolha uma imagem do PC.'}
                 </p>
               </div>
             </div>
@@ -700,18 +781,44 @@ export function RpcPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-neutral-400">
-                  {isEn ? 'Large Image URL' : 'Imagem Grande (URL)'}
+                  {isEn ? 'Large Image URL or PC File' : 'Imagem Grande (URL ou do PC)'}
                 </label>
-                <input
-                  type="text"
-                  value={form.imagemUrl}
-                  onChange={(e) => setForm((c) => ({ ...c, imagemUrl: e.target.value }))}
-                  placeholder={DEFAULT_IMAGE}
-                  className="h-9 w-full rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
-                />
-                {resolvedLargePreview && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={form.imagemUrl}
+                    onChange={(e) => setForm((c) => ({ ...c, imagemUrl: e.target.value }))}
+                    placeholder={DEFAULT_IMAGE}
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingTarget !== null}
+                    onClick={() => void handlePickLocalImage('large')}
+                    className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                    title={isEn ? 'Pick image from PC' : 'Escolher imagem do PC'}
+                  >
+                    {uploadingTarget === 'large' ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Upload size={13} />
+                    )}
+                    <span>{uploadingTarget === 'large' ? (isEn ? 'Sending' : 'Enviando') : isEn ? 'From PC' : 'Do PC'}</span>
+                  </button>
+                </div>
+                {largeMetaState.resolving && (
+                  <p className="font-mono-geist text-[10px] text-neutral-400">
+                    {isEn ? 'Resolving image from link...' : 'Buscando imagem no link...'}
+                  </p>
+                )}
+                {!largeMetaState.resolving && resolvedLargePreview && (
                   <p className="truncate font-mono-geist text-[10px] text-emerald-300">
-                    ✓ Imagem extraída automaticamente: {resolvedLargePreview}
+                    ✓ {isEn ? 'Extracted automatically:' : 'Imagem extraída automaticamente:'} {resolvedLargePreview}
+                  </p>
+                )}
+                {!largeMetaState.resolving && !largeMetaState.isDirect && largeMetaState.reason && (
+                  <p className="font-mono-geist text-[10px] text-amber-300">
+                    ! {largeMetaState.reason}
                   </p>
                 )}
               </div>
@@ -729,18 +836,44 @@ export function RpcPage() {
               </div>
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-neutral-400">
-                  {isEn ? 'Small Image URL (optional)' : 'Imagem Pequena (opcional)'}
+                  {isEn ? 'Small Image URL or PC File (optional)' : 'Imagem Pequena (URL, do PC ou vazio)'}
                 </label>
-                <input
-                  type="text"
-                  value={form.smallImagemUrl}
-                  onChange={(e) => setForm((c) => ({ ...c, smallImagemUrl: e.target.value }))}
-                  placeholder={isEn ? 'Blank = your Discord avatar' : 'Vazio = avatar do Discord'}
-                  className="h-9 w-full rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
-                />
-                {resolvedSmallPreview && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={form.smallImagemUrl}
+                    onChange={(e) => setForm((c) => ({ ...c, smallImagemUrl: e.target.value }))}
+                    placeholder={isEn ? 'Blank = your Discord avatar' : 'Vazio = avatar do Discord'}
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-white/10 bg-black/70 px-3 font-mono-geist text-[11px] text-white outline-none focus:border-emerald-500/50"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingTarget !== null}
+                    onClick={() => void handlePickLocalImage('small')}
+                    className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                    title={isEn ? 'Pick small image from PC' : 'Escolher imagem pequena do PC'}
+                  >
+                    {uploadingTarget === 'small' ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Upload size={13} />
+                    )}
+                    <span>{uploadingTarget === 'small' ? (isEn ? 'Sending' : 'Enviando') : isEn ? 'From PC' : 'Do PC'}</span>
+                  </button>
+                </div>
+                {smallMetaState.resolving && (
+                  <p className="font-mono-geist text-[10px] text-neutral-400">
+                    {isEn ? 'Resolving image from link...' : 'Buscando imagem no link...'}
+                  </p>
+                )}
+                {!smallMetaState.resolving && resolvedSmallPreview && (
                   <p className="truncate font-mono-geist text-[10px] text-emerald-300">
-                    ✓ Imagem extraída automaticamente: {resolvedSmallPreview}
+                    ✓ {isEn ? 'Extracted automatically:' : 'Imagem extraída automaticamente:'} {resolvedSmallPreview}
+                  </p>
+                )}
+                {!smallMetaState.resolving && !smallMetaState.isDirect && smallMetaState.reason && (
+                  <p className="font-mono-geist text-[10px] text-amber-300">
+                    ! {smallMetaState.reason}
                   </p>
                 )}
               </div>

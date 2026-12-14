@@ -23,7 +23,7 @@ import type { AuthUserInfo, InviteRecord, MailConfigSummary } from '@/types/echo
 interface UserEditDraft {
   username: string
   uid: string
-  role: string
+  roles: string[]
 }
 
 const ROLE_OPTIONS = [
@@ -33,6 +33,21 @@ const ROLE_OPTIONS = [
   { value: 'adm', label: 'ADM' },
   { value: 'dev', label: 'DEV' },
 ]
+
+function normalizeRolesSelection(raw: string[], toggleValue: string): string[] {
+  const val = toggleValue.toLowerCase()
+  if (val === 'member') return ['member']
+  const cur = new Set(raw.map((r) => r.toLowerCase()).filter((r) => r && r !== 'member'))
+  if (cur.has(val)) cur.delete(val)
+  else cur.add(val)
+  return cur.size > 0 ? Array.from(cur) : ['member']
+}
+
+function getUserRolesList(u: AuthUserInfo): string[] {
+  if (u.uid === 0 || u.isOwner) return ['dono']
+  const list = Array.isArray(u.roles) && u.roles.length > 0 ? u.roles : [u.role || 'member']
+  return list.map((r) => String(r || 'member').toLowerCase())
+}
 
 function roleBadgeStyle(role: string, isOwner: boolean): { label: string; cls: string } {
   const norm = (role || '').toLowerCase()
@@ -58,11 +73,12 @@ export function DevLabPage() {
   const { state, lang, notify, refreshState } = useEcho()
   const isEn = lang === 'en'
   const myAuthRole = (state?.currentUser?.role || '').toLowerCase()
+  const myAuthRoles = (state?.currentUser?.roles || (myAuthRole ? [myAuthRole] : [])).map((r) => r.toLowerCase())
   const actorIsRootOwner = Boolean(
     state?.isRootOwner || state?.currentUser?.uid === 0 || state?.currentUser?.isOwner,
   )
   const canAccessDev = Boolean(
-    actorIsRootOwner || state?.hasDevAccess || myAuthRole === 'dev' || myAuthRole === 'dono',
+    actorIsRootOwner || state?.hasDevAccess || myAuthRoles.includes('dev') || myAuthRoles.includes('dono'),
   )
 
   const [loading, setLoading] = useState(true)
@@ -76,6 +92,10 @@ export function DevLabPage() {
   const [swapIfTaken, setSwapIfTaken] = useState(true)
   const [drafts, setDrafts] = useState<Record<number, UserEditDraft>>({})
   const [busyUid, setBusyUid] = useState<number | null>(null)
+  const [selectedUids, setSelectedUids] = useState<number[]>([])
+  const [bulkRoles, setBulkRoles] = useState<string[]>(['vip'])
+  const [bulkMode, setBulkMode] = useState<'set' | 'add' | 'remove'>('add')
+  const [bulkBusy, setBulkBusy] = useState(false)
 
   // Criar Invite
   const [invLabel, setInvLabel] = useState('')
@@ -96,7 +116,7 @@ export function DevLabPage() {
   const [tplTitle, setTplTitle] = useState('')
   const [tplMessage, setTplMessage] = useState('')
   const [tplWelcomeText, setTplWelcomeText] = useState('')
-  const [welcomeOnlyMail, setWelcomeOnlyMail] = useState(false)
+  const [welcomeOnlyMail, setWelcomeOnlyMail] = useState(true)
   const [savingMail, setSavingMail] = useState(false)
   const [testEmailTo, setTestEmailTo] = useState('')
 
@@ -106,7 +126,7 @@ export function DevLabPage() {
       nextDrafts[u.uid] = {
         username: u.username,
         uid: String(u.uid),
-        role: (u.role || (u.isOwner ? 'dono' : 'member')).toLowerCase(),
+        roles: getUserRolesList(u),
       }
     }
     setDrafts(nextDrafts)
@@ -227,7 +247,7 @@ export function DevLabPage() {
         targetUid,
         newUid: desiredUid,
         newUsername: cleanName,
-        ...(isTargetOwner ? {} : { newRole: draft.role }),
+        ...(isTargetOwner ? {} : { newRoles: draft.roles }),
         swapIfTaken,
       })
       if (res.ok && res.data.users) {
@@ -240,6 +260,58 @@ export function DevLabPage() {
       }
     } finally {
       setBusyUid(null)
+    }
+  }
+
+  const selectableFilteredUids = useMemo(
+    () => filteredUsers.filter((u) => u.uid !== 0 && !u.isOwner).map((u) => u.uid),
+    [filteredUsers],
+  )
+
+  const toggleSelectUser = (uid: number) => {
+    setSelectedUids((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]))
+  }
+
+  const toggleSelectAllVisible = () => {
+    if (selectableFilteredUids.length === 0) return
+    const allSelected = selectableFilteredUids.every((uid) => selectedUids.includes(uid))
+    if (allSelected) {
+      setSelectedUids((prev) => prev.filter((uid) => !selectableFilteredUids.includes(uid)))
+    } else {
+      setSelectedUids((prev) => Array.from(new Set([...prev, ...selectableFilteredUids])))
+    }
+  }
+
+  const handleBulkApplyRoles = async () => {
+    if (selectedUids.length === 0) {
+      notify(isEn ? 'Select at least 1 user first.' : 'Selecione pelo menos 1 usuário acima ou nos cards.', 'error')
+      return
+    }
+    if (bulkRoles.length === 0) {
+      notify(isEn ? 'Pick at least 1 role.' : 'Escolha pelo menos 1 cargo.', 'error')
+      return
+    }
+    setBulkBusy(true)
+    try {
+      const res = await api.bulkUpdateAdminRoles({
+        targetUids: selectedUids,
+        roles: bulkRoles,
+        mode: bulkMode,
+      })
+      if (res.ok && res.data.users) {
+        setUsers(res.data.users)
+        syncDraftsFromUsers(res.data.users)
+        await refreshState()
+        const count = res.data.updatedCount ?? selectedUids.length
+        notify(
+          isEn ? `Updated roles for ${count} user(s)!` : `Cargos aplicados em ${count} usuário(s) de uma vez!`,
+          'ok',
+        )
+      } else {
+        notify(res.data?.error || (isEn ? 'Bulk role update failed.' : 'Falha ao aplicar cargos em lote.'), 'error')
+      }
+    } finally {
+      setBulkBusy(false)
     }
   }
 
@@ -267,8 +339,12 @@ export function DevLabPage() {
   const handleSaveMail = async () => {
     setSavingMail(true)
     try {
+      const effectiveMode =
+        mailCfg?.configured || smtpUser.trim() || resendKey.trim() || mailMode === 'mailbox'
+          ? mailMode
+          : 'unconfigured'
       const res = await api.updateAdminMailSettings({
-        mode: mailMode,
+        mode: effectiveMode,
         welcomeOnly: welcomeOnlyMail,
         fromEmail: fromEmail.trim(),
         smtpHost: smtpHost.trim(),
@@ -426,25 +502,124 @@ export function DevLabPage() {
           </div>
         </div>
 
+        {/* Barra em Lote: Colocar Vários Cargos de 1 Vez */}
+        {users.some((u) => u.uid !== 0 && !u.isOwner) && (
+          <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.07] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllVisible}
+                  className="rounded-lg border border-white/15 bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-neutral-200 hover:bg-white/10"
+                >
+                  {selectableFilteredUids.length > 0 &&
+                  selectableFilteredUids.every((uid) => selectedUids.includes(uid))
+                    ? isEn ? 'Unselect All' : 'Desmarcar Todos'
+                    : isEn ? `Select All (${selectableFilteredUids.length})` : `Selecionar Todos (${selectableFilteredUids.length})`}
+                </button>
+                <span className="font-semibold text-violet-200">
+                  {selectedUids.length}{' '}
+                  {isEn ? 'selected' : selectedUids.length === 1 ? 'selecionado' : 'selecionados'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {(
+                  [
+                    ['add', isEn ? 'Add roles' : 'Adicionar'],
+                    ['set', isEn ? 'Replace roles' : 'Substituir'],
+                    ['remove', isEn ? 'Remove roles' : 'Remover'],
+                  ] as const
+                ).map(([mVal, mLabel]) => (
+                  <button
+                    key={mVal}
+                    type="button"
+                    onClick={() => setBulkMode(mVal)}
+                    className={`rounded-lg border px-2 py-1 font-medium ${
+                      bulkMode === mVal
+                        ? 'border-violet-400/60 bg-violet-500/25 text-white'
+                        : 'border-white/10 bg-black/50 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {mLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ROLE_OPTIONS.map((opt) => {
+                  const disabledOpt = opt.value === 'dev' && !actorIsRootOwner
+                  const active = bulkRoles.includes(opt.value)
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={disabledOpt}
+                      onClick={() => setBulkRoles((prev) => normalizeRolesSelection(prev, opt.value))}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                        active
+                          ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                          : 'border-white/10 bg-black/60 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {active && <Check size={11} />}
+                      <span>{opt.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={bulkBusy || selectedUids.length === 0}
+                onClick={() => void handleBulkApplyRoles()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-violet-500 px-3 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-45"
+              >
+                <Users size={13} />
+                <span>
+                  {bulkBusy
+                    ? '...'
+                    : isEn
+                      ? `Apply to ${selectedUids.length} selected`
+                      : `Aplicar cargos nos ${selectedUids.length} selecionados`}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2.5">
           {filteredUsers.map((u) => {
-            const currentRole = (u.role || (u.isOwner ? 'dono' : 'member')).toLowerCase()
-            const draft = drafts[u.uid] || { username: u.username, uid: String(u.uid), role: currentRole }
+            const userRoles = getUserRolesList(u)
+            const draft = drafts[u.uid] || { username: u.username, uid: String(u.uid), roles: userRoles }
             const isSaving = busyUid === u.uid
             const isOwner = u.uid === 0 || u.isOwner
-            const badge = roleBadgeStyle(currentRole, isOwner)
-            const roleSelectDisabled = isOwner || (!actorIsRootOwner && currentRole === 'dev')
+            const isChecked = selectedUids.includes(u.uid)
+            const roleSelectDisabled = isOwner || (!actorIsRootOwner && userRoles.includes('dev'))
             return (
               <div
                 key={u.uid}
                 className={`rounded-xl border p-3.5 space-y-2.5 ${
                   isOwner
                     ? 'border-amber-400/35 bg-amber-500/[0.06]'
-                    : 'border-white/10 bg-black/50'
+                    : isChecked
+                      ? 'border-violet-400/55 bg-violet-500/[0.08]'
+                      : 'border-white/10 bg-black/50'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
+                    {!isOwner && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectUser(u.uid)}
+                        className="h-3.5 w-3.5 cursor-pointer accent-violet-500"
+                        title={isEn ? 'Select for bulk role update' : 'Selecionar para aplicar cargos em lote'}
+                      />
+                    )}
                     <span
                       className={`rounded-lg px-2 py-0.5 font-mono-geist text-[11px] font-bold ${
                         isOwner
@@ -456,9 +631,14 @@ export function DevLabPage() {
                     </span>
                     <span className="font-semibold text-white">{u.username}</span>
                     <span className="text-[11px] text-neutral-400">{u.email}</span>
-                    <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${badge.cls}`}>
-                      {badge.label}
-                    </span>
+                    {userRoles.map((rItem) => {
+                      const b = roleBadgeStyle(rItem, isOwner)
+                      return (
+                        <span key={rItem} className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${b.cls}`}>
+                          {b.label}
+                        </span>
+                      )
+                    })}
                     {u.isVerified && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
                         Verificado
@@ -471,7 +651,7 @@ export function DevLabPage() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-end">
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-3">
                     <label className="mb-1 block text-[10px] text-neutral-400">
                       {isEn ? 'Username' : 'Nome do usuário'}
                     </label>
@@ -489,36 +669,49 @@ export function DevLabPage() {
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-4">
                     <label className="mb-1 block text-[10px] text-neutral-400">
-                      {isEn ? 'Role' : 'Cargo'}
+                      {isEn ? 'Roles (select 1 or multiple)' : 'Cargos (selecione 1 ou vários)'}
                     </label>
-                    <select
-                      disabled={roleSelectDisabled}
-                      value={isOwner ? 'dono' : draft.role}
-                      onChange={(e) =>
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [u.uid]: { ...draft, role: e.target.value },
-                        }))
-                      }
-                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2 text-xs text-white outline-none focus:border-violet-400/60 disabled:opacity-50"
-                    >
-                      {isOwner && <option value="dono">Dono (UID 0)</option>}
-                      {!isOwner &&
-                        ROLE_OPTIONS.map((opt) => (
-                          <option
-                            key={opt.value}
-                            value={opt.value}
-                            disabled={opt.value === 'dev' && !actorIsRootOwner}
-                          >
-                            {opt.label}
-                          </option>
-                        ))}
-                    </select>
+                    {isOwner ? (
+                      <div className="flex h-8 items-center rounded-lg border border-amber-400/30 bg-black/60 px-2.5 text-xs font-semibold text-amber-300">
+                        Dono (UID 0)
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {ROLE_OPTIONS.map((opt) => {
+                          const active = draft.roles.includes(opt.value)
+                          const disabledOpt =
+                            roleSelectDisabled || (opt.value === 'dev' && !actorIsRootOwner)
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              disabled={disabledOpt}
+                              onClick={() =>
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [u.uid]: {
+                                    ...draft,
+                                    roles: normalizeRolesSelection(draft.roles, opt.value),
+                                  },
+                                }))
+                              }
+                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors disabled:opacity-40 ${
+                                active
+                                  ? 'border-violet-400/65 bg-violet-500/25 text-white'
+                                  : 'border-white/10 bg-black/75 text-neutral-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-1">
                     <label className="mb-1 block text-[10px] text-neutral-400">UID</label>
                     <input
                       type="number"
@@ -531,7 +724,7 @@ export function DevLabPage() {
                           [u.uid]: { ...draft, uid: e.target.value },
                         }))
                       }
-                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2.5 font-mono-geist text-xs text-violet-200 outline-none focus:border-violet-400/60 disabled:opacity-50"
+                      className="h-8 w-full rounded-lg border border-white/10 bg-black/80 px-2 font-mono-geist text-xs text-violet-200 outline-none focus:border-violet-400/60 disabled:opacity-50"
                     />
                   </div>
 
@@ -684,19 +877,21 @@ export function DevLabPage() {
         </div>
       </section>
 
-      {/* SEÇÃO 3: CONFIGURAÇÃO DE E-MAIL E MENSAGEM DO CÓDIGO */}
+      {/* SEÇÃO 3: MENSAGEM DE BOAS-VINDAS & E-MAIL OPCIONAL */}
       <section className="echo-card rounded-2xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Mail size={16} className="text-emerald-400" />
             <div>
               <h2 className="text-sm font-semibold text-white">
-                {isEn ? 'Email Server & Verification Message' : 'E-mail de Verificação & Mensagem Personalizada'}
+                {isEn ? 'Welcome Message & Optional Email' : 'Mensagem de Boas-vindas & E-mail (Opcional)'}
               </h2>
               <p className="text-[11px] text-neutral-400">
-                {mailCfg?.configured
-                  ? `Modo ativo: ${mailCfg.mode.toUpperCase()} (${mailCfg.fromEmail || mailCfg.smtpUser})${mailCfg.welcomeOnly ? ' · Boas-vindas direto' : ''}`
-                  : 'Sem remetente configurado: novos registros entram direto com boas-vindas no app. Para enviar e-mail real, configure SMTP ou Resend.'}
+                {mailCfg?.configured && !welcomeOnlyMail
+                  ? `Modo com código 6 dígitos ativo: ${mailCfg.mode.toUpperCase()} (${mailCfg.fromEmail || mailCfg.smtpUser})`
+                  : isEn
+                    ? 'Direct registration active (no 6-digit code needed).'
+                    : 'Cadastro direto ativo (sem necessidade de código de 6 dígitos).'}
               </p>
             </div>
           </div>
@@ -705,12 +900,55 @@ export function DevLabPage() {
             onClick={() => setShowMailPanel((v) => !v)}
             className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10"
           >
-            {showMailPanel ? 'Ocultar' : 'Configurar E-mail & Mensagem'}
+            {showMailPanel
+              ? isEn ? 'Hide SMTP' : 'Ocultar SMTP'
+              : isEn ? 'SMTP / Resend (Optional)' : 'SMTP / Resend (Opcional)'}
           </button>
         </div>
 
+        <div className="space-y-3 pt-2 border-t border-white/10 text-xs">
+          <label className="block space-y-1">
+            <span className="text-neutral-400">
+              {isEn ? 'Welcome message shown after registration' : 'Mensagem de boas-vindas ao registrar'}
+            </span>
+            <textarea
+              rows={2}
+              value={tplWelcomeText}
+              onChange={(e) => setTplWelcomeText(e.target.value)}
+              placeholder="Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: crashvh."
+              className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={welcomeOnlyMail}
+                onChange={(e) => setWelcomeOnlyMail(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-500"
+              />
+              <span>
+                {isEn
+                  ? 'Welcome only (enter directly without 6-digit email code)'
+                  : 'Entrar direto sem exigir código de 6 dígitos'}
+              </span>
+            </label>
+
+            <button
+              type="button"
+              disabled={savingMail}
+              onClick={() => void handleSaveMail()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
+            >
+              <Save size={12} />
+              <span>{savingMail ? 'Salvando...' : 'Salvar Mensagem'}</span>
+            </button>
+          </div>
+        </div>
+
         {showMailPanel && (
-          <div className="space-y-3 pt-2 border-t border-white/10">
+          <div className="space-y-3 pt-3 border-t border-white/10">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
               <label className="space-y-1">
                 <span className="text-neutral-400">Provedor de E-mail</span>
@@ -808,7 +1046,7 @@ export function DevLabPage() {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-neutral-400">Título de boas-vindas</span>
+                <span className="text-neutral-400">Título do e-mail</span>
                 <input
                   type="text"
                   value={tplTitle}
@@ -817,32 +1055,13 @@ export function DevLabPage() {
                 />
               </label>
               <label className="space-y-1 sm:col-span-2">
-                <span className="text-neutral-400">Mensagem escrita no e-mail / boas-vindas ao registrar</span>
-                <textarea
-                  rows={2}
-                  value={tplWelcomeText}
-                  onChange={(e) => setTplWelcomeText(e.target.value)}
-                  placeholder="Boas-vindas ao EchoStatus! Caso queira saber alguma coisa, pergunte para o dono no Discord: crashvh."
-                  className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
-                />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span className="text-neutral-400">Mensagem complementar quando exigir código de 6 dígitos</span>
+                <span className="text-neutral-400">Texto extra para código de 6 dígitos</span>
                 <textarea
                   rows={2}
                   value={tplMessage}
                   onChange={(e) => setTplMessage(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-black/80 p-2.5 text-white outline-none"
                 />
-              </label>
-              <label className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-neutral-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={welcomeOnlyMail}
-                  onChange={(e) => setWelcomeOnlyMail(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-emerald-500"
-                />
-                <span>Enviar apenas e-mail de Boas-vindas ao registrar (entrar direto sem código de 6 dígitos)</span>
               </label>
             </div>
 
@@ -872,7 +1091,7 @@ export function DevLabPage() {
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
               >
                 <Save size={12} />
-                <span>{savingMail ? 'Salvando...' : 'Salvar Config. de E-mail'}</span>
+                <span>{savingMail ? 'Salvando...' : 'Salvar SMTP / E-mail'}</span>
               </button>
             </div>
           </div>

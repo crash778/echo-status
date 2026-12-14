@@ -128,6 +128,7 @@ async function runTests() {
       // Bootstrap UID 0
       const st0 = await reqJson(baseUrl, 'GET', '/v1/auth/status')
       assert.equal(st0.data.hasOwner, false)
+      assert.equal(st0.data.requiresEmailCode, true)
 
       const boot = await reqJson(baseUrl, 'POST', '/v1/auth/bootstrap-owner', {
         username: 'dono',
@@ -316,6 +317,42 @@ async function runTests() {
       )
       assert.equal(devTouchOwner.status, 403)
 
+      // Multiplos cargos em 1 usuario + atribuicao em lote para varios usuarios de 1 vez
+      const multiSingle = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/update',
+        { targetUid: 1, newRoles: ['vip', 'adm', 'dev'] },
+        { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
+      )
+      assert.equal(multiSingle.status, 200)
+      assert.deepEqual(multiSingle.data.user.roles, ['dev', 'adm', 'vip'])
+      assert.equal(multiSingle.data.user.role, 'dev')
+
+      const bulkRes = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/bulk-roles',
+        { targetUids: [0, 1], roles: ['vip', 'staff'], mode: 'set' },
+        { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
+      )
+      assert.equal(bulkRes.status, 200)
+      assert.equal(bulkRes.data.updatedCount, 1)
+      const u1Bulk = bulkRes.data.users.find((u) => u.uid === 1)
+      const u0Bulk = bulkRes.data.users.find((u) => u.uid === 0)
+      assert.deepEqual(u1Bulk.roles, ['staff', 'vip'])
+      assert.deepEqual(u0Bulk.roles, ['dono'])
+
+      const bulkAddRes = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/admin/users/bulk-roles',
+        { targetUids: [1], roles: ['adm'], mode: 'add' },
+        { Authorization: `Bearer ${ownerToken}`, 'X-Echo-Hwid': hwidOwner },
+      )
+      assert.equal(bulkAddRes.status, 200)
+      assert.deepEqual(bulkAddRes.data.users.find((u) => u.uid === 1).roles, ['adm', 'staff', 'vip'])
+
       // Rebaixar maria de volta para vip
       const demoteRes = await reqJson(
         baseUrl,
@@ -364,6 +401,38 @@ async function runTests() {
       assert.equal(dlRes.status, 200)
       const dlBuf = Buffer.from(await dlRes.arrayBuffer())
       assert.equal(Buffer.compare(dlBuf, fakeZipBytes), 0)
+
+      // 5b. Upload de imagem local para Discord RPC (/v1/rpc/images)
+      const unauthImg = await reqJson(baseUrl, 'POST', '/v1/rpc/images', {
+        dataBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64'),
+      })
+      assert.equal(unauthImg.status, 401)
+      const badImg = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/rpc/images',
+        { dataBase64: Buffer.from('<html>not an image</html>').toString('base64') },
+        { Authorization: `Bearer ${verify2.data.sessionToken}`, 'x-echo-hwid': hwidUser2 },
+      )
+      assert.equal(badImg.status, 400)
+      const tinyPng = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      ])
+      const okImg = await reqJson(
+        baseUrl,
+        'POST',
+        '/v1/rpc/images',
+        { dataBase64: `data:image/png;base64,${tinyPng.toString('base64')}` },
+        { Authorization: `Bearer ${verify2.data.sessionToken}`, 'x-echo-hwid': hwidUser2 },
+      )
+      assert.equal(okImg.status, 201)
+      assert.ok(okImg.data.ok === true && okImg.data.url.startsWith(`${baseUrl}/v1/rpc/images/`) && okImg.data.url.endsWith('.png'))
+      const getImgRes = await fetch(okImg.data.url)
+      assert.equal(getImgRes.status, 200)
+      assert.equal(getImgRes.headers.get('content-type'), 'image/png')
+      assert.equal(Buffer.compare(Buffer.from(await getImgRes.arrayBuffer()), tinyPng), 0)
+      const headImgRes = await fetch(okImg.data.url, { method: 'HEAD' })
+      assert.equal(headImgRes.status, 200)
 
       console.log('[PASS] Full Invite/UID/OTP/HWID/Admin/DEV-Lock/UpdateFeed AuthServer E2E flow')
 
@@ -416,6 +485,14 @@ async function runTests() {
         assert.equal(invA.ok, true)
         await p1.saveMailConfig({ mode: 'resend', fromEmail: 'noreply@echo.local', resendApiKey: 're_test_123' })
 
+        const tinyWebp = Buffer.concat([Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 ')])
+        const upRpcImg = await storeA.saveRpcImage({
+          sessionToken: bootA.sessionToken,
+          hwidHash: hwidOwner,
+          dataBase64: tinyWebp.toString('base64'),
+        })
+        assert.equal(upRpcImg.ok, true)
+
         // Simular novo container sem disco: carregar tudo do Upstash
         const p2 = createUpstashPersistence({ url: upUrl, token: 'mock-upstash-tok', keyPrefix: 'test:echo' })
         const restoredMail = await p2.loadMailConfig()
@@ -423,6 +500,8 @@ async function runTests() {
         const storeB = new AuthStore({ dbPath: ':memory:', tokenSecret: 's', mailer: new MailerService(restoredMail), storage: p2 })
         await storeB.init()
         assert.equal(storeB.hasOwnerAccount(), true)
+        const restoredImg = await storeB.getRpcImage(upRpcImg.fileName)
+        assert.ok(restoredImg && restoredImg.mimeType === 'image/webp' && Buffer.compare(restoredImg.buffer, tinyWebp) === 0)
         const loginB = await storeB.login({ login: 'crash', password: 'owner-pass-999', hwidHash: hwidOwner, devBuildOnly: true })
         assert.equal(loginB.ok, true)
         assert.equal(loginB.user.uid, 0)

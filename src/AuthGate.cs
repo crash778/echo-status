@@ -19,6 +19,7 @@ namespace DiscordLyricsStatus
         public bool IsVerified { get; set; }
         public bool IsOwner { get; set; }
         public string Role { get; set; }
+        public List<string> Roles { get; set; }
         public bool HasTrustedHwid { get; set; }
         public string TrustedHwidPreview { get; set; }
         public string InviteUsed { get; set; }
@@ -29,6 +30,7 @@ namespace DiscordLyricsStatus
         public AuthUserInfo()
         {
             Uid = -1;
+            Roles = new List<string>();
         }
     }
 
@@ -37,6 +39,8 @@ namespace DiscordLyricsStatus
         public bool Reachable { get; set; }
         public bool HasOwner { get; set; }
         public bool MailConfigured { get; set; }
+        public bool WelcomeOnly { get; set; }
+        public bool RequiresEmailCode { get; set; }
         public string ServerUrl { get; set; }
         public string Error { get; set; }
     }
@@ -95,6 +99,8 @@ namespace DiscordLyricsStatus
 
         private static bool _authenticated;
         private static bool _handoffAuthorizedInProcess;
+        private static bool _manualLock;
+        private static Task<AuthResult> _autoLoginInFlight;
         private static string _currentSessionToken = "";
         private static AuthUserInfo _currentUser;
 
@@ -182,7 +188,16 @@ namespace DiscordLyricsStatus
                 if (!_authenticated || _currentUser == null) return false;
                 if (_currentUser.Uid == 0 || _currentUser.IsOwner) return true;
                 string r = (_currentUser.Role ?? "").Trim().ToLowerInvariant();
-                return r == "dev" || r == "dono";
+                if (r == "dev" || r == "dono") return true;
+                if (_currentUser.Roles != null)
+                {
+                    foreach (string item in _currentUser.Roles)
+                    {
+                        string cr = (item ?? "").Trim().ToLowerInvariant();
+                        if (cr == "dev" || cr == "dono") return true;
+                    }
+                }
+                return false;
             }
         }
 
@@ -359,12 +374,24 @@ namespace DiscordLyricsStatus
             }
         }
 
+        public static bool WasManuallyLocked
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _manualLock;
+                }
+            }
+        }
+
         public static void LockSession()
         {
             lock (_lock)
             {
                 _authenticated = false;
                 _handoffAuthorizedInProcess = false;
+                _manualLock = true;
                 _currentSessionToken = "";
                 _currentUser = null;
             }
@@ -376,6 +403,8 @@ namespace DiscordLyricsStatus
             {
                 _authenticated = false;
                 _handoffAuthorizedInProcess = false;
+                _manualLock = false;
+                _autoLoginInFlight = null;
                 _currentSessionToken = "";
                 _currentUser = null;
             }
@@ -391,11 +420,16 @@ namespace DiscordLyricsStatus
                 HttpResponseMessage resp = await http.GetAsync(baseUrl + "/v1/auth/status");
                 string text = await resp.Content.ReadAsStringAsync();
                 var data = Json.Deserialize<Dictionary<string, object>>(text) ?? new Dictionary<string, object>();
+                bool mailConf = GetBool(data, "mailConfigured");
+                bool welcOnly = GetBool(data, "welcomeOnly", !mailConf);
+                bool reqCode = data.ContainsKey("requiresEmailCode") ? GetBool(data, "requiresEmailCode") : (mailConf && !welcOnly);
                 return new AuthServerStatus
                 {
                     Reachable = resp.IsSuccessStatusCode,
                     HasOwner = GetBool(data, "hasOwner"),
-                    MailConfigured = GetBool(data, "mailConfigured"),
+                    MailConfigured = mailConf,
+                    WelcomeOnly = welcOnly,
+                    RequiresEmailCode = reqCode,
                     ServerUrl = baseUrl,
                     Error = resp.IsSuccessStatusCode ? "" : (GetStr(data, "error") ?? ("HTTP " + (int)resp.StatusCode))
                 };
@@ -407,6 +441,8 @@ namespace DiscordLyricsStatus
                     Reachable = false,
                     HasOwner = true,
                     MailConfigured = false,
+                    WelcomeOnly = true,
+                    RequiresEmailCode = false,
                     ServerUrl = baseUrl,
                     Error = "Servidor Auth inacessível em " + baseUrl + ": " + ex.Message
                 };
@@ -529,6 +565,26 @@ namespace DiscordLyricsStatus
             return ApplyAuthResponse(res, hwid, rememberMe);
         }
 
+        public static Task<AuthResult> EnsureAutoLoginAttemptedAsync()
+        {
+            lock (_lock)
+            {
+                if (_authenticated)
+                {
+                    return Task.FromResult(new AuthResult { Ok = true, Authenticated = true, User = _currentUser });
+                }
+                if (_manualLock || !HasRememberedSession())
+                {
+                    return Task.FromResult(new AuthResult { Ok = false, Authenticated = false });
+                }
+                if (_autoLoginInFlight == null || _autoLoginInFlight.IsCompleted)
+                {
+                    _autoLoginInFlight = TryAutoLoginAsync();
+                }
+                return _autoLoginInFlight;
+            }
+        }
+
         public static async Task<AuthResult> TryAutoLoginAsync()
         {
             Dictionary<string, object> saved = LoadRememberedSession();
@@ -550,21 +606,23 @@ namespace DiscordLyricsStatus
                     Ok = false,
                     Authenticated = false,
                     HwidMismatch = true,
-                    Error = "Hardware ou sistema alterado detectado. Faça login e confirme o código de 6 dígitos no e-mail."
+                    Error = "Hardware ou sistema alterado detectado. Faça login novamente."
                 };
             }
 
-            AuthApiResponse res = await SendServerRequestAsync(
-                HttpMethod.Post,
-                "/v1/auth/auto-login",
-                new Dictionary<string, object>
-                {
-                    { "sessionToken", savedToken },
-                    { "hwidHash", liveHwid },
-                    { "devBuildOnly", IsDevBuildActive }
-                },
-                savedToken,
-                liveHwid);
+            var reqBody = new Dictionary<string, object>
+            {
+                { "sessionToken", savedToken },
+                { "hwidHash", liveHwid },
+                { "devBuildOnly", IsDevBuildActive }
+            };
+            AuthApiResponse res = await SendServerRequestAsync(HttpMethod.Post, "/v1/auth/auto-login", reqBody, savedToken, liveHwid);
+            // Servidor gratuito (Render) pode estar acordando no primeiro ping -> tenta mais 1 vez antes de falhar
+            if (!res.Ok && (res.StatusCode == 0 || res.StatusCode >= 500))
+            {
+                await Task.Delay(1500);
+                res = await SendServerRequestAsync(HttpMethod.Post, "/v1/auth/auto-login", reqBody, savedToken, liveHwid);
+            }
 
             if (!res.Ok)
             {
@@ -591,6 +649,7 @@ namespace DiscordLyricsStatus
                 lock (_lock)
                 {
                     _authenticated = true;
+                    _manualLock = false;
                     _currentSessionToken = savedToken;
                     _currentUser = parsed.User;
                 }
@@ -650,7 +709,7 @@ namespace DiscordLyricsStatus
                 new Dictionary<string, object> { { "code", (code ?? "").Trim().ToLowerInvariant() } });
         }
 
-        public static async Task<AuthApiResponse> AdminUpdateUserAsync(int targetUid, int? newUid, string newUsername, bool swapIfTaken, bool revokeHwid, string newRole = null)
+        public static async Task<AuthApiResponse> AdminUpdateUserAsync(int targetUid, int? newUid, string newUsername, bool swapIfTaken, bool revokeHwid, string newRole = null, List<string> newRoles = null)
         {
             var body = new Dictionary<string, object>
             {
@@ -660,7 +719,8 @@ namespace DiscordLyricsStatus
             };
             if (newUid.HasValue && newUid.Value >= 0) body["newUid"] = newUid.Value;
             if (!string.IsNullOrWhiteSpace(newUsername)) body["newUsername"] = newUsername.Trim();
-            if (!string.IsNullOrWhiteSpace(newRole)) body["newRole"] = newRole.Trim().ToLowerInvariant();
+            if (newRoles != null && newRoles.Count > 0) body["newRoles"] = newRoles;
+            else if (!string.IsNullOrWhiteSpace(newRole)) body["newRole"] = newRole.Trim().ToLowerInvariant();
             AuthApiResponse res = await SendOwnerAdminRequestAsync(HttpMethod.Post, "/v1/admin/users/update", body);
             if (res != null && res.Ok && res.Data != null && res.Data.ContainsKey("user"))
             {
@@ -676,6 +736,17 @@ namespace DiscordLyricsStatus
             return res;
         }
 
+        public static Task<AuthApiResponse> AdminBulkUpdateRolesAsync(List<int> targetUids, List<string> roles, string mode = "set")
+        {
+            var body = new Dictionary<string, object>
+            {
+                { "targetUids", targetUids ?? new List<int>() },
+                { "roles", roles ?? new List<string>() },
+                { "mode", string.IsNullOrWhiteSpace(mode) ? "set" : mode.Trim().ToLowerInvariant() }
+            };
+            return SendOwnerAdminRequestAsync(HttpMethod.Post, "/v1/admin/users/bulk-roles", body);
+        }
+
         public static Task<AuthApiResponse> AdminUpdateMailSettingsAsync(Dictionary<string, object> patch)
         {
             return SendOwnerAdminRequestAsync(HttpMethod.Post, "/v1/admin/mail-settings", patch ?? new Dictionary<string, object>());
@@ -687,6 +758,48 @@ namespace DiscordLyricsStatus
                 HttpMethod.Post,
                 "/v1/admin/mail-test",
                 new Dictionary<string, object> { { "to", (toEmail ?? "").Trim().ToLowerInvariant() } });
+        }
+
+        public static Task<AuthApiResponse> UploadRpcImageAsync(string dataBase64, string fileName = null)
+        {
+            string cleanData = (dataBase64 ?? "").Trim();
+            if (string.IsNullOrEmpty(cleanData))
+            {
+                return Task.FromResult(new AuthApiResponse
+                {
+                    Ok = false,
+                    StatusCode = 400,
+                    Error = "Selecione uma imagem válida para enviar."
+                });
+            }
+            string hwid = HardwareId.ComputeFingerprint();
+            string tok = CurrentSessionToken;
+            if (string.IsNullOrEmpty(tok))
+            {
+                Dictionary<string, object> saved = LoadRememberedSession();
+                if (saved != null && string.Equals(GetStr(saved, "hwidHash"), hwid, StringComparison.OrdinalIgnoreCase))
+                {
+                    tok = GetStr(saved, "sessionToken");
+                }
+            }
+            if (string.IsNullOrEmpty(tok))
+            {
+                return Task.FromResult(new AuthApiResponse
+                {
+                    Ok = false,
+                    StatusCode = 401,
+                    Error = "Faça login no EchoStatus antes de enviar uma imagem do PC."
+                });
+            }
+            var body = new Dictionary<string, object>
+            {
+                { "dataBase64", cleanData }
+            };
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                body["fileName"] = fileName.Trim();
+            }
+            return SendServerRequestAsync(HttpMethod.Post, "/v1/rpc/images", body, tok, hwid);
         }
 
         private static Task<AuthApiResponse> SendOwnerAdminRequestAsync(HttpMethod method, string path, Dictionary<string, object> body)
@@ -722,6 +835,7 @@ namespace DiscordLyricsStatus
                 lock (_lock)
                 {
                     _authenticated = true;
+                    _manualLock = false;
                     _currentSessionToken = tok ?? "";
                     _currentUser = parsed.User;
                 }
@@ -763,6 +877,23 @@ namespace DiscordLyricsStatus
         private static AuthUserInfo ParseUser(Dictionary<string, object> dict)
         {
             if (dict == null) return null;
+            string primaryRole = GetStr(dict, "role");
+            var rolesList = new List<string>();
+            if (dict.ContainsKey("roles") && dict["roles"] is System.Collections.IEnumerable)
+            {
+                foreach (object item in (System.Collections.IEnumerable)dict["roles"])
+                {
+                    string s = (Convert.ToString(item) ?? "").Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(s) && !rolesList.Contains(s))
+                    {
+                        rolesList.Add(s);
+                    }
+                }
+            }
+            if (rolesList.Count == 0 && !string.IsNullOrWhiteSpace(primaryRole))
+            {
+                rolesList.Add(primaryRole.Trim().ToLowerInvariant());
+            }
             return new AuthUserInfo
             {
                 Uid = GetInt(dict, "uid", -1),
@@ -771,7 +902,8 @@ namespace DiscordLyricsStatus
                 MaskedEmail = GetStr(dict, "maskedEmail"),
                 IsVerified = GetBool(dict, "isVerified"),
                 IsOwner = GetBool(dict, "isOwner"),
-                Role = GetStr(dict, "role"),
+                Role = primaryRole,
+                Roles = rolesList,
                 HasTrustedHwid = GetBool(dict, "hasTrustedHwid"),
                 TrustedHwidPreview = GetStr(dict, "trustedHwidPreview"),
                 InviteUsed = GetStr(dict, "inviteUsed"),

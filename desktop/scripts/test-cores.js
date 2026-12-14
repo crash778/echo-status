@@ -648,6 +648,32 @@ async function main() {
     } else if (req.url === '/direct-img') {
       res.writeHead(200, { 'Content-Type': 'image/png' })
       res.end(Buffer.from([137, 80, 78, 71]))
+    } else if (req.url === '/blog/post') {
+      // Atributos em ordem invertida + sem og:image: deve cair no <img> principal (ignorando logo)
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(
+        '<html><body>' +
+          '<img class="site-logo" src="/static/logo.png" width="80" height="40">' +
+          '<img alt="Arte principal" class="post-hero" width="1200" height="800" data-src="/uploads/arte_full.jpg" src="/lazy.gif">' +
+          '</body></html>',
+      )
+    } else if (req.url === '/jsonld') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(
+        '<html><head><script type="application/ld+json">{"@type":"ImageObject","contentUrl":"https://cdn.example.org/img/ld_photo.webp"}</script></head></html>',
+      )
+    } else if (req.url === '/meta-reversed') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end('<html><head><meta content="https://cdn.example.org/og_rev.png" name="twitter:image"></head></html>')
+    } else if (req.url === '/oembed-page') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end('<html><head><link rel="alternate" type="application/json+oembed" href="' + base + '/oembed.json"></head></html>')
+    } else if (req.url === '/oembed.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ type: 'photo', url: 'https://cdn.example.org/oembed_full.jpg' }))
+    } else if (req.url === '/blocked') {
+      res.writeHead(403, { 'Content-Type': 'text/html' })
+      res.end('forbidden')
     } else {
       res.writeHead(404)
       res.end()
@@ -668,8 +694,52 @@ async function main() {
     imgBase + '/direct-img',
   )
   assert.strictEqual(await rpc.resolveRpcImageUrl('custom_discord_asset'), 'custom_discord_asset')
-  imgPageServer.close()
   ok('RpcCore Image Resolver (Pinterest, pin.it redirect, og:image e CDN direta)')
+
+  // ---- Resolvedor universal: qualquer site (img principal, JSON-LD, meta invertida, oEmbed, wrappers) ----
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/blog/post', { allowLocalHttp: true }),
+    imgBase + '/uploads/arte_full.jpg',
+  )
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/jsonld', { allowLocalHttp: true }),
+    'https://cdn.example.org/img/ld_photo.webp',
+  )
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/meta-reversed', { allowLocalHttp: true }),
+    'https://cdn.example.org/og_rev.png',
+  )
+  assert.strictEqual(
+    await rpc.resolveRpcImageUrl(imgBase + '/oembed-page', { allowLocalHttp: true }),
+    'https://cdn.example.org/oembed_full.jpg',
+  )
+  const blocked = await rpc.resolveRpcImageUrlDetailed(imgBase + '/blocked', { allowLocalHttp: true })
+  assert.strictEqual(blocked.isDirectImage, false)
+  assert.ok(blocked.reason && blocked.reason.includes('bloqueou'))
+  assert.strictEqual(
+    rpc.unwrapImageWrapperUrl(
+      'https://www.google.com/imgres?imgurl=https%3A%2F%2Fexample.org%2Fa%2Fbig.jpg&imgrefurl=https%3A%2F%2Fexample.org',
+    ),
+    'https://example.org/a/big.jpg',
+  )
+  assert.strictEqual(
+    rpc.unwrapImageWrapperUrl('https://github.com/user/repo/blob/main/assets/cover.png'),
+    'https://raw.githubusercontent.com/user/repo/main/assets/cover.png',
+  )
+  assert.strictEqual(
+    rpc.unwrapImageWrapperUrl('https://drive.google.com/file/d/1AbC_dEf/view?usp=sharing'),
+    'https://drive.google.com/uc?export=view&id=1AbC_dEf',
+  )
+  assert.strictEqual(
+    rpc.unwrapImageWrapperUrl('https://www.dropbox.com/s/abc123/foto.jpg?dl=0'),
+    'https://www.dropbox.com/s/abc123/foto.jpg?raw=1',
+  )
+  assert.strictEqual(
+    rpc.isDirectImageCdnUrl('https://echostatus-auth.onrender.com/v1/rpc/images/abcdef0123456789abcdef01.png'),
+    true,
+  )
+  imgPageServer.close()
+  ok('RpcCore Resolvedor Universal (qualquer site, JSON-LD, oEmbed, Google/GitHub/Drive/Dropbox, upload do PC)')
 
   server.close()
   console.log('\nCORE_TESTS_PASSED (' + passed + ' grupos)')

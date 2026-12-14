@@ -20,7 +20,15 @@ import * as http from 'http'
 import * as path from 'path'
 import { UpdateManager } from './updateCore'
 import { SyncError, SyncStore } from './syncCore'
-import { fetchDiscordAppInfo, fetchTrackArtwork, resolveRpcImageUrl, RpcConfig, RpcManager, RpcPlaybackContext } from './rpcCore'
+import {
+  fetchDiscordAppInfo,
+  fetchTrackArtwork,
+  resolveRpcImageUrl,
+  resolveRpcImageUrlDetailed,
+  RpcConfig,
+  RpcManager,
+  RpcPlaybackContext,
+} from './rpcCore'
 import {
   DEFAULT_MUSIC_OVERLAY_CONFIG,
   sanitizeMusicOverlayConfig,
@@ -604,7 +612,9 @@ async function callBridgeHttp(
   method: string,
   reqPath: string,
   body?: unknown,
+  timeoutMs?: number,
 ): Promise<{ status: number; ok: boolean; data: unknown }> {
+  const effectiveTimeoutMs = timeoutMs ?? (reqPath.startsWith('/api/auth/') ? 55000 : 15000)
   if (!bridgeConn && bridgeReadyPromise) {
     await bridgeReadyPromise
   }
@@ -627,7 +637,7 @@ async function callBridgeHttp(
         path: reqPath,
         method: method.toUpperCase(),
         agent: bridgeHttpAgent,
-        timeout: 15000,
+        timeout: effectiveTimeoutMs,
         headers: {
           Authorization: `Bearer ${conn.token}`,
           ...(payload
@@ -1039,6 +1049,128 @@ function registerIpc() {
   })
   ipcMain.handle('rpc:resolveImageUrl', async (_evt, url: string) => {
     return resolveRpcImageUrl(String(url || ''))
+  })
+  ipcMain.handle('rpc:resolveImageUrlDetailed', async (_evt, url: string) => {
+    return resolveRpcImageUrlDetailed(String(url || ''))
+  })
+  ipcMain.handle('rpc:pickAndUploadImage', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: currentLang === 'en' ? 'Select Image for Rich Presence' : 'Escolher Imagem do PC para Rich Presence',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: currentLang === 'en' ? 'Images' : 'Imagens',
+          extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'],
+        },
+      ],
+    }
+    const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
+    if (picked.canceled || !picked.filePaths?.length) {
+      return { ok: false, canceled: true }
+    }
+    const filePath = picked.filePaths[0]
+    try {
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size <= 0) {
+        return { ok: false, error: 'Arquivo de imagem vazio ou inválido.' }
+      }
+      if (stat.size > 25 * 1024 * 1024) {
+        return { ok: false, error: 'Arquivo maior que 25 MB. Escolha uma imagem menor.' }
+      }
+
+      const rawBuf = fs.readFileSync(filePath)
+      const isGif =
+        rawBuf.length >= 6 &&
+        rawBuf[0] === 0x47 &&
+        rawBuf[1] === 0x49 &&
+        rawBuf[2] === 0x46 &&
+        rawBuf[3] === 0x38
+      const isSupportedSmallRaster =
+        rawBuf.length <= 1200 * 1024 &&
+        ((rawBuf[0] === 0x89 && rawBuf[1] === 0x50 && rawBuf[2] === 0x4e && rawBuf[3] === 0x47) ||
+          (rawBuf[0] === 0xff && rawBuf[1] === 0xd8 && rawBuf[2] === 0xff) ||
+          (rawBuf.length >= 12 &&
+            rawBuf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+            rawBuf.subarray(8, 12).toString('ascii') === 'WEBP'))
+
+      let uploadBuf: Buffer = rawBuf
+      if (isGif) {
+        if (rawBuf.length > 2 * 1024 * 1024) {
+          return {
+            ok: false,
+            error: 'GIF animado acima de 2 MB. Escolha um GIF menor ou converta para PNG/JPG.',
+          }
+        }
+      } else if (!isSupportedSmallRaster) {
+        let img = nativeImage.createFromBuffer(rawBuf)
+        if (img.isEmpty()) {
+          img = nativeImage.createFromPath(filePath)
+        }
+        if (img.isEmpty()) {
+          return { ok: false, error: 'Não foi possível decodificar essa imagem no Windows.' }
+        }
+        const sz = img.getSize()
+        if (sz.width > 1024 || sz.height > 1024) {
+          const ratio = Math.min(1024 / Math.max(1, sz.width), 1024 / Math.max(1, sz.height))
+          img = img.resize({
+            width: Math.max(1, Math.round(sz.width * ratio)),
+            height: Math.max(1, Math.round(sz.height * ratio)),
+            quality: 'better',
+          })
+        }
+        const pngCandidate = img.toPNG()
+        if (pngCandidate.length > 0 && pngCandidate.length <= 1400 * 1024) {
+          uploadBuf = pngCandidate
+        } else {
+          let jpgCandidate = img.toJPEG(90)
+          for (const q of [82, 72, 60]) {
+            if (jpgCandidate.length <= 1800 * 1024) break
+            jpgCandidate = img.toJPEG(q)
+          }
+          uploadBuf = jpgCandidate
+        }
+      }
+
+      if (uploadBuf.length > 2 * 1024 * 1024) {
+        return { ok: false, error: 'A imagem continuou maior que 2 MB após otimização.' }
+      }
+
+      const upRes = await callBridgeHttp(
+        'POST',
+        '/api/rpc/upload-image',
+        {
+          fileName: path.basename(filePath),
+          dataBase64: uploadBuf.toString('base64'),
+        },
+        50000,
+      )
+      const data = (upRes.data || {}) as {
+        ok?: boolean
+        url?: string
+        fileName?: string
+        mimeType?: string
+        bytes?: number
+        error?: string
+      }
+      if (!upRes.ok || !data.ok || !data.url) {
+        return {
+          ok: false,
+          error: data.error || 'Falha ao enviar imagem para o servidor.',
+        }
+      }
+      return {
+        ok: true,
+        url: data.url,
+        fileName: data.fileName || path.basename(filePath),
+        mimeType: data.mimeType || 'image/png',
+        bytes: data.bytes || uploadBuf.length,
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Erro ao ler ou enviar imagem selecionada.',
+      }
+    }
   })
   ipcMain.on('rpc:syncContext', (_evt, ctx: RpcPlaybackContext) => {
     if (ctx && typeof ctx === 'object') {

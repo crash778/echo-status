@@ -325,6 +325,14 @@ namespace DiscordLyricsStatus
 
             if (path == "/api/auth/status" && method == "GET")
             {
+                if (!AuthGate.IsAuthenticated && !AuthGate.WasManuallyLocked && AuthGate.HasRememberedSession())
+                {
+                    AuthResult autoRes = await AuthGate.EnsureAutoLoginAttemptedAsync();
+                    if (autoRes != null && autoRes.Authenticated)
+                    {
+                        FireOnAuthSucceeded();
+                    }
+                }
                 AuthServerStatus srv = await AuthGate.GetServerStatusAsync();
                 return Ok(new Dictionary<string, object>
                 {
@@ -1192,6 +1200,18 @@ namespace DiscordLyricsStatus
                 return Ok(new Dictionary<string, object> { { "ok", true } });
             }
 
+            if (path == "/api/chat/dismiss-announcement" && method == "POST")
+            {
+                Dictionary<string, object> body = ParseJsonBody(req.Body);
+                string key = GetStr(body, "key").Trim();
+                List<string> savedKeys = SaveDismissedAnnouncementKey(key);
+                return Ok(new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "dismissedAnnouncementKeys", savedKeys }
+                });
+            }
+
             if (path == "/api/chat/mod" && method == "POST")
             {
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
@@ -1940,13 +1960,55 @@ namespace DiscordLyricsStatus
                         newUid = parsedUid;
                     }
                 }
+                List<string> newRoles = null;
+                if (body != null && body.ContainsKey("newRoles") && body["newRoles"] is System.Collections.IEnumerable && !(body["newRoles"] is string))
+                {
+                    newRoles = new List<string>();
+                    foreach (object item in (System.Collections.IEnumerable)body["newRoles"])
+                    {
+                        string r = (Convert.ToString(item) ?? "").Trim().ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(r) && !newRoles.Contains(r)) newRoles.Add(r);
+                    }
+                }
                 return ForwardAdminResponse(await AuthGate.AdminUpdateUserAsync(
                     targetUid,
                     newUid,
                     GetStr(body, "newUsername"),
                     GetBool(body, "swapIfTaken", true),
                     GetBool(body, "revokeHwid", false),
-                    GetStr(body, "newRole")));
+                    GetStr(body, "newRole"),
+                    newRoles));
+            }
+
+            if (path == "/api/admin/users/bulk-roles" && method == "POST")
+            {
+                if (!AuthGate.IsCurrentUserDev())
+                {
+                    return Status(403, "Forbidden", new Dictionary<string, object> { { "ok", false }, { "error", "Acesso restrito ao Dono (UID 0) ou cargo DEV." } });
+                }
+                Dictionary<string, object> body = ParseJsonBody(req.Body);
+                var uids = new List<int>();
+                if (body != null && body.ContainsKey("targetUids") && body["targetUids"] is System.Collections.IEnumerable && !(body["targetUids"] is string))
+                {
+                    foreach (object item in (System.Collections.IEnumerable)body["targetUids"])
+                    {
+                        int parsedUid;
+                        if (int.TryParse(Convert.ToString(item), out parsedUid) && parsedUid >= 0 && !uids.Contains(parsedUid))
+                        {
+                            uids.Add(parsedUid);
+                        }
+                    }
+                }
+                var roles = new List<string>();
+                if (body != null && body.ContainsKey("roles") && body["roles"] is System.Collections.IEnumerable && !(body["roles"] is string))
+                {
+                    foreach (object item in (System.Collections.IEnumerable)body["roles"])
+                    {
+                        string r = (Convert.ToString(item) ?? "").Trim().ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(r) && !roles.Contains(r)) roles.Add(r);
+                    }
+                }
+                return ForwardAdminResponse(await AuthGate.AdminBulkUpdateRolesAsync(uids, roles, GetStr(body, "mode")));
             }
 
             if (path == "/api/admin/mail-settings" && method == "POST")
@@ -1967,6 +2029,14 @@ namespace DiscordLyricsStatus
                 }
                 Dictionary<string, object> body = ParseJsonBody(req.Body);
                 return ForwardAdminResponse(await AuthGate.AdminSendTestEmailAsync(GetStr(body, "to")));
+            }
+
+            if (path == "/api/rpc/upload-image" && method == "POST")
+            {
+                Dictionary<string, object> body = ParseJsonBody(req.Body);
+                return ForwardAdminResponse(await AuthGate.UploadRpcImageAsync(
+                    GetStr(body, "dataBase64"),
+                    GetStr(body, "fileName")));
             }
 
             if (path == "/api/app/open-cmd" && method == "POST")
@@ -2569,6 +2639,7 @@ namespace DiscordLyricsStatus
                         { "active", true }
                     }
                     : null },
+                { "dismissedAnnouncementKeys", LoadDismissedAnnouncementKeys() },
                 { "peers", peersList },
                 { "auditLog", auditList }
             };
@@ -2930,9 +3001,69 @@ namespace DiscordLyricsStatus
             return hwid.Length > 12 ? hwid.Substring(0, 12) + "..." : hwid;
         }
 
+        private static readonly object _dismissLock = new object();
+
+        private static string DismissedAnnouncementsFile
+        {
+            get { return Path.Combine(TokenVault.ConfigDir, "chat_dismissed_announcements.json"); }
+        }
+
+        private static List<string> LoadDismissedAnnouncementKeys()
+        {
+            lock (_dismissLock)
+            {
+                try
+                {
+                    if (!File.Exists(DismissedAnnouncementsFile)) return new List<string>();
+                    string raw = File.ReadAllText(DismissedAnnouncementsFile, Encoding.UTF8);
+                    var ser = new JavaScriptSerializer();
+                    var list = ser.Deserialize<List<string>>(raw);
+                    return list ?? new List<string>();
+                }
+                catch
+                {
+                    return new List<string>();
+                }
+            }
+        }
+
+        private static List<string> SaveDismissedAnnouncementKey(string key)
+        {
+            lock (_dismissLock)
+            {
+                List<string> keys = LoadDismissedAnnouncementKeys();
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    string clean = key.Trim();
+                    keys.Remove(clean);
+                    keys.Add(clean);
+                    if (keys.Count > 30)
+                    {
+                        keys.RemoveRange(0, keys.Count - 30);
+                    }
+                    try
+                    {
+                        if (!Directory.Exists(TokenVault.ConfigDir))
+                        {
+                            Directory.CreateDirectory(TokenVault.ConfigDir);
+                        }
+                        var ser = new JavaScriptSerializer();
+                        File.WriteAllText(DismissedAnnouncementsFile, ser.Serialize(keys), Encoding.UTF8);
+                    }
+                    catch
+                    {
+                    }
+                }
+                return keys;
+            }
+        }
+
         private static Dictionary<string, object> SerializeAuthUser(AuthUserInfo user)
         {
             if (user == null) return null;
+            List<string> roles = user.Roles != null && user.Roles.Count > 0
+                ? new List<string>(user.Roles)
+                : new List<string> { user.Role ?? (user.IsOwner ? "dono" : "member") };
             return new Dictionary<string, object>
             {
                 { "uid", user.Uid },
@@ -2942,6 +3073,7 @@ namespace DiscordLyricsStatus
                 { "isVerified", user.IsVerified },
                 { "isOwner", user.IsOwner },
                 { "role", user.Role ?? "member" },
+                { "roles", roles },
                 { "hasTrustedHwid", user.HasTrustedHwid },
                 { "trustedHwidPreview", user.TrustedHwidPreview ?? "" },
                 { "inviteUsed", user.InviteUsed ?? "" },
@@ -2959,6 +3091,8 @@ namespace DiscordLyricsStatus
                 { "reachable", srv.Reachable },
                 { "hasOwner", srv.HasOwner },
                 { "mailConfigured", srv.MailConfigured },
+                { "welcomeOnly", srv.WelcomeOnly },
+                { "requiresEmailCode", srv.RequiresEmailCode },
                 { "serverUrl", srv.ServerUrl ?? AuthGate.DefaultServerUrl },
                 { "error", srv.Error ?? "" }
             };

@@ -399,7 +399,10 @@ export class MailerService {
       smtpRejectUnauthorized: initialConfig.smtpRejectUnauthorized !== false,
       resendApiKey: initialConfig.resendApiKey || '',
       resendEndpoint: initialConfig.resendEndpoint || 'https://api.resend.com/emails',
-      welcomeOnly: Boolean(initialConfig.welcomeOnly),
+      welcomeOnly:
+        initialConfig.welcomeOnly !== undefined
+          ? Boolean(initialConfig.welcomeOnly)
+          : !initialConfig.mode || initialConfig.mode === 'unconfigured',
       template: { ...DEFAULT_WELCOME_TEMPLATE, ...(initialConfig.template || {}) },
     }
     this.mailbox = []

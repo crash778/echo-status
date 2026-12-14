@@ -383,34 +383,38 @@ export function cleanTrackQueryPart(raw: string): string {
 const artworkCache = new Map<string, string>()
 const resolvedImageCache = new Map<string, string>()
 
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+const DISCORD_BOT_UA = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)'
+
 const DIRECT_IMAGE_CDN_HOSTS = [
   'i.pinimg.com',
   'i.imgur.com',
   'cdn.discordapp.com',
   'media.discordapp.net',
+  'images-ext-1.discordapp.net',
+  'images-ext-2.discordapp.net',
   'media.tenor.com',
   'c.tenor.com',
   'media.giphy.com',
   'i.giphy.com',
   'i.ibb.co',
-]
-
-const PAGE_WRAPPER_HOSTS = [
-  'pinterest.com',
-  'pin.it',
-  'imgur.com',
-  'tenor.com',
-  'giphy.com',
-  'prnt.sc',
-  'ibb.co',
-  'unsplash.com',
-  'flickr.com',
-  'deviantart.com',
-  'tumblr.com',
+  'i.postimg.cc',
+  'i.gyazo.com',
+  'files.catbox.moe',
+  'raw.githubusercontent.com',
+  'pbs.twimg.com',
+  'i.redd.it',
+  'preview.redd.it',
+  'images.unsplash.com',
+  'images.pexels.com',
 ]
 
 function decodeHtmlEntities(raw: string): string {
   return String(raw || '')
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\\//g, '/')
     .replace(/&amp;/gi, '&')
     .replace(/&#38;/gi, '&')
     .replace(/&#x2f;/gi, '/')
@@ -419,9 +423,21 @@ function decodeHtmlEntities(raw: string): string {
     .trim()
 }
 
+function parseTagAttrs(tag: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(tag)) !== null) {
+    const k = m[1].toLowerCase()
+    const v = m[2] ?? m[3] ?? m[4] ?? ''
+    if (attrs[k] === undefined) attrs[k] = v.trim()
+  }
+  return attrs
+}
+
 function normalizeImageCandidateUrl(raw: string, baseUrl: string): string {
   const cleaned = decodeHtmlEntities(raw)
-  if (!cleaned || cleaned.startsWith('data:')) return ''
+  if (!cleaned || cleaned.startsWith('data:') || cleaned.startsWith('javascript:')) return ''
   try {
     const resolved = new URL(cleaned, baseUrl)
     if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return ''
@@ -441,15 +457,109 @@ function normalizeImageCandidateUrl(raw: string, baseUrl: string): string {
 function isUsefulExtractedImage(url: string): boolean {
   const low = url.toLowerCase()
   if (!low.startsWith('http://') && !low.startsWith('https://')) return false
+  if (/\.svg(\?|$)/i.test(low)) return false
   if (
     low.includes('favicon') ||
     low.includes('/webapp/style/images/') ||
     low.includes('pinterest-logo') ||
-    low.includes('default_open_graph')
+    low.includes('default_open_graph') ||
+    low.includes('/1x1') ||
+    low.includes('spacer.gif') ||
+    low.includes('blank.gif') ||
+    low.includes('loading.gif') ||
+    low.includes('/sprite')
   ) {
     return false
   }
   return true
+}
+
+export function unwrapImageWrapperUrl(rawUrl: string): string {
+  let current = String(rawUrl || '')
+    .trim()
+    .replace(/^<+|>$/g, '')
+    .replace(/^["']|["']$/g, '')
+    .trim()
+  if (!current || !/^https?:\/\//i.test(current)) return current
+
+  for (let hop = 0; hop < 2; hop++) {
+    let parsed: URL
+    try {
+      parsed = new URL(current)
+    } catch {
+      break
+    }
+    const host = parsed.hostname.toLowerCase()
+    const pathname = parsed.pathname
+
+    // Google Images (/imgres?imgurl=...), Google Redirect (/url?q=...), Bing, DuckDuckGo, Reddit media
+    if (host.includes('google.') && pathname.includes('/imgres')) {
+      const inner = parsed.searchParams.get('imgurl')
+      if (inner && /^https?:\/\//i.test(inner)) {
+        current = inner
+        continue
+      }
+    }
+    if (host.includes('google.') && pathname === '/url') {
+      const inner = parsed.searchParams.get('q') || parsed.searchParams.get('url')
+      if (inner && /^https?:\/\//i.test(inner)) {
+        current = inner
+        continue
+      }
+    }
+    if (host.endsWith('bing.com') && pathname.startsWith('/images/')) {
+      const inner = parsed.searchParams.get('mediaurl') || parsed.searchParams.get('imgurl')
+      if (inner && /^https?:\/\//i.test(inner)) {
+        current = inner
+        continue
+      }
+    }
+    if (host.endsWith('duckduckgo.com') && pathname.startsWith('/l/')) {
+      const inner = parsed.searchParams.get('uddg')
+      if (inner && /^https?:\/\//i.test(inner)) {
+        current = inner
+        continue
+      }
+    }
+    if (host.endsWith('reddit.com') && pathname === '/media') {
+      const inner = parsed.searchParams.get('url')
+      if (inner && /^https?:\/\//i.test(inner)) {
+        current = inner
+        continue
+      }
+    }
+
+    // GitHub /blob/ -> raw.githubusercontent.com
+    if (host === 'github.com') {
+      const ghBlob = /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(pathname)
+      if (ghBlob && /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(ghBlob[4])) {
+        current = `https://raw.githubusercontent.com/${ghBlob[1]}/${ghBlob[2]}/${ghBlob[3]}/${ghBlob[4]}`
+        continue
+      }
+    }
+
+    // Google Drive share links -> uc?export=view
+    if (host === 'drive.google.com') {
+      const fileMatch = /^\/file\/d\/([^/]+)/.exec(pathname)
+      const driveId = fileMatch?.[1] || parsed.searchParams.get('id') || ''
+      if (driveId) {
+        current = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveId)}`
+        break
+      }
+    }
+
+    // Dropbox share links -> raw=1
+    if (host.endsWith('dropbox.com') && (pathname.startsWith('/s/') || pathname.startsWith('/scl/'))) {
+      parsed.searchParams.delete('dl')
+      parsed.searchParams.set('raw', '1')
+      current = parsed.toString()
+      break
+    }
+
+    break
+  }
+
+  return current
 }
 
 export function isDirectImageCdnUrl(rawUrl: string): boolean {
@@ -461,8 +571,7 @@ export function isDirectImageCdnUrl(rawUrl: string): boolean {
     if (DIRECT_IMAGE_CDN_HOSTS.some((h) => host === h || host.endsWith('.' + h))) {
       return true
     }
-    const isWrapper = PAGE_WRAPPER_HOSTS.some((h) => host === h || host.endsWith('.' + h))
-    if (!isWrapper && /\.(png|jpe?g|gif|webp|avif)(\?.*)?$/i.test(u.pathname)) {
+    if (/^\/v1\/rpc\/images\/[a-f0-9]{16,40}\.(png|jpe?g|gif|webp)$/i.test(u.pathname)) {
       return true
     }
     return false
@@ -471,26 +580,90 @@ export function isDirectImageCdnUrl(rawUrl: string): boolean {
   }
 }
 
+function collectJsonLdImageCandidates(node: unknown, depth = 0): string[] {
+  if (depth > 5 || !node) return []
+  if (typeof node === 'string') {
+    return /^https?:\/\/|^\/\/|^\//.test(node.trim()) ? [node.trim()] : []
+  }
+  if (Array.isArray(node)) {
+    const out: string[] = []
+    for (const item of node) {
+      out.push(...collectJsonLdImageCandidates(item, depth + 1))
+    }
+    return out
+  }
+  if (typeof node === 'object') {
+    const obj = node as Record<string, unknown>
+    const out: string[] = []
+    for (const key of ['contentUrl', 'image', 'thumbnailUrl']) {
+      if (obj[key] !== undefined) {
+        out.push(...collectJsonLdImageCandidates(obj[key], depth + 1))
+      }
+    }
+    const tp = String(obj['@type'] || '').toLowerCase()
+    if (tp.includes('image') && typeof obj.url === 'string') {
+      out.push(obj.url)
+    }
+    if (obj['@graph']) {
+      out.push(...collectJsonLdImageCandidates(obj['@graph'], depth + 1))
+    }
+    return out
+  }
+  return []
+}
+
+function pickBestSrcsetCandidate(srcset: string): string {
+  const entries = String(srcset || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  let bestUrl = ''
+  let bestScore = -1
+  for (const entry of entries) {
+    const pieces = entry.split(/\s+/)
+    const url = pieces[0]
+    if (!url) continue
+    const desc = pieces[1] || ''
+    let score = 0
+    const wMatch = /^(\d+)w$/i.exec(desc)
+    const xMatch = /^(\d+(?:\.\d+)?)x$/i.exec(desc)
+    if (wMatch) score = Number(wMatch[1])
+    else if (xMatch) score = Math.round(Number(xMatch[1]) * 1000)
+    if (score >= bestScore) {
+      bestScore = score
+      bestUrl = url
+    }
+  }
+  return bestUrl
+}
+
 export function extractImageFromHtml(html: string, baseUrl: string): string {
   const body = String(html || '')
   if (!body) return ''
 
+  // 1. Meta tags OpenGraph / Twitter / Schema (ordem de atributos livre)
   const metaMatches: Array<{ key: string; content: string }> = []
   const metaTagRe = /<meta\s+[^>]*>/gi
   let m: RegExpExecArray | null
   while ((m = metaTagRe.exec(body)) !== null) {
-    const tag = m[0]
-    const propMatch = /(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(tag)
-    const contentMatch = /content\s*=\s*["']([^"']+)["']/i.exec(tag)
-    if (propMatch && contentMatch) {
-      metaMatches.push({
-        key: propMatch[1].trim().toLowerCase(),
-        content: contentMatch[1].trim(),
-      })
+    const attrs = parseTagAttrs(m[0])
+    const key = (attrs.property || attrs.name || attrs.itemprop || '').toLowerCase()
+    const content = attrs.content || ''
+    if (key && content) {
+      metaMatches.push({ key, content })
     }
   }
 
-  for (const preferred of ['og:image:secure_url', 'og:image', 'twitter:image:src', 'twitter:image']) {
+  for (const preferred of [
+    'og:image:secure_url',
+    'og:image:url',
+    'og:image',
+    'twitter:image:src',
+    'twitter:image',
+    'image',
+    'thumbnailurl',
+    'thumbnail',
+  ]) {
     for (const item of metaMatches) {
       if (item.key !== preferred) continue
       const candidate = normalizeImageCandidateUrl(item.content, baseUrl)
@@ -500,37 +673,146 @@ export function extractImageFromHtml(html: string, baseUrl: string): string {
     }
   }
 
-  const linkRe = /<link\s+[^>]*rel\s*=\s*["']image_src["'][^>]*href\s*=\s*["']([^"']+)["'][^>]*>/i
-  const linkMatch = linkRe.exec(body)
-  if (linkMatch) {
-    const candidate = normalizeImageCandidateUrl(linkMatch[1], baseUrl)
+  // 2. <link rel="image_src" href="..."> (ordem de atributos livre)
+  const linkTagRe = /<link\s+[^>]*>/gi
+  while ((m = linkTagRe.exec(body)) !== null) {
+    const attrs = parseTagAttrs(m[0])
+    const rel = (attrs.rel || '').toLowerCase().split(/\s+/)
+    if ((rel.includes('image_src') || rel.includes('thumbnail')) && attrs.href) {
+      const candidate = normalizeImageCandidateUrl(attrs.href, baseUrl)
+      if (candidate && isUsefulExtractedImage(candidate)) {
+        return candidate
+      }
+    }
+  }
+
+  // 3. JSON-LD estruturado (<script type="application/ld+json">)
+  const ldRe = /<script\s+[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi
+  while ((m = ldRe.exec(body)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim()) as unknown
+      for (const rawCand of collectJsonLdImageCandidates(parsed)) {
+        const candidate = normalizeImageCandidateUrl(rawCand, baseUrl)
+        if (candidate && isUsefulExtractedImage(candidate)) {
+          return candidate
+        }
+      }
+    } catch {
+      // ignora JSON-LD invalido
+    }
+  }
+
+  // 4. Campos JSON embutidos em payloads SSR (__NEXT_DATA__, estados iniciais)
+  const jsonFieldRe =
+    /"(?:contentUrl|thumbnailUrl|media_url_https|display_url|imageUrl|fullUrl|origUrl|original_url)"\s*:\s*"((?:[^"\\]|\\.){8,})"/gi
+  while ((m = jsonFieldRe.exec(body)) !== null) {
+    const unescaped = decodeHtmlEntities(m[1])
+    if (!/^https?:\/\//i.test(unescaped)) continue
+    const candidate = normalizeImageCandidateUrl(unescaped, baseUrl)
     if (candidate && isUsefulExtractedImage(candidate)) {
       return candidate
     }
   }
 
+  // 5. CDNs conhecidas em alta resolucao dentro do HTML
   const pinMatches = body.match(
-    /https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x|236x)\/[a-zA-Z0-9/_.-]+\.(?:jpe?g|png|webp|gif)/gi,
+    /https?:(?:\\?\/\\?\/|\\u002f\\u002f|\/\/)i\.pinimg\.com(?:\\?\/|\\u002f|\/)(?:originals|736x|564x|474x|236x)(?:\\?\/|\\u002f|\/)[a-zA-Z0-9/_.\\-]+\.(?:jpe?g|png|webp|gif)/gi,
   )
   if (pinMatches && pinMatches.length > 0) {
     const ranked = [...pinMatches].sort((a, b) => {
       const rank = (u: string) =>
-        u.includes('/originals/') ? 0 : u.includes('/736x/') ? 1 : u.includes('/564x/') ? 2 : u.includes('/474x/') ? 3 : 4
+        u.includes('originals') ? 0 : u.includes('736x') ? 1 : u.includes('564x') ? 2 : u.includes('474x') ? 3 : 4
       return rank(a) - rank(b)
     })
     for (const rawPin of ranked) {
-      if (isUsefulExtractedImage(rawPin)) return rawPin
+      const candidate = normalizeImageCandidateUrl(rawPin, baseUrl)
+      if (candidate && isUsefulExtractedImage(candidate)) return candidate
     }
   }
 
+  const genericCdnMatch = body.match(
+    /https?:(?:\\?\/\\?\/|\/\/)(?:i\.imgur\.com|i\.ibb\.co|i\.postimg\.cc|i\.redd\.it|pbs\.twimg\.com\/media|media\.tenor\.com|media\.giphy\.com|files\.catbox\.moe|images\.unsplash\.com\/photo-|images\.pexels\.com\/photos\/)[^\s"'<>\\)]+/i,
+  )
+  if (genericCdnMatch) {
+    const candidate = normalizeImageCandidateUrl(genericCdnMatch[0], baseUrl)
+    if (candidate && isUsefulExtractedImage(candidate)) return candidate
+  }
+
+  // 6. Fallback universal: melhor tag <img> principal da pagina
+  const imgTagRe = /<img\s+[^>]*>/gi
+  let bestImgUrl = ''
+  let bestImgScore = -1
+  while ((m = imgTagRe.exec(body)) !== null) {
+    const attrs = parseTagAttrs(m[0])
+    const srcsetPick = pickBestSrcsetCandidate(attrs['data-srcset'] || attrs.srcset || '')
+    const rawSrc =
+      attrs['data-original'] ||
+      attrs['data-full-src'] ||
+      attrs['data-src'] ||
+      attrs['data-lazy-src'] ||
+      srcsetPick ||
+      attrs.src ||
+      ''
+    const candidate = normalizeImageCandidateUrl(rawSrc, baseUrl)
+    if (!candidate || !isUsefulExtractedImage(candidate)) continue
+
+    const metaStr = `${attrs.id || ''} ${attrs.class || ''} ${attrs.alt || ''} ${candidate}`.toLowerCase()
+    if (/\b(?:logo|avatar|icon|emoji|badge|brand|nav-logo|header-logo|footer-logo)\b/i.test(metaStr)) continue
+
+    const w = Number(attrs.width || 0)
+    const h = Number(attrs.height || 0)
+    if ((w > 0 && w < 120) || (h > 0 && h < 120)) continue
+
+    let score = 1
+    if (/(?:screenshot|main|hero|full|photo|picture|artwork|media|preview|lightbox|viewer|pin-image)/i.test(metaStr)) {
+      score += 5
+    }
+    if (/\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(candidate)) score += 3
+    if (w >= 300 || h >= 300) score += 3
+    if ((attrs.alt || '').length >= 4) score += 1
+    if (score > bestImgScore) {
+      bestImgScore = score
+      bestImgUrl = candidate
+    }
+  }
+  if (bestImgUrl) return bestImgUrl
+
+  return ''
+}
+
+function findOEmbedUrl(html: string, baseUrl: string): string {
+  const linkTagRe = /<link\s+[^>]*>/gi
+  let m: RegExpExecArray | null
+  while ((m = linkTagRe.exec(html)) !== null) {
+    const attrs = parseTagAttrs(m[0])
+    const tp = (attrs.type || '').toLowerCase()
+    if (tp.includes('json+oembed') && attrs.href) {
+      return normalizeImageCandidateUrl(attrs.href, baseUrl)
+    }
+  }
+  return ''
+}
+
+function findMetaRefreshUrl(html: string, baseUrl: string): string {
+  const metaTagRe = /<meta\s+[^>]*>/gi
+  let m: RegExpExecArray | null
+  while ((m = metaTagRe.exec(html)) !== null) {
+    const attrs = parseTagAttrs(m[0])
+    if ((attrs['http-equiv'] || '').toLowerCase() === 'refresh' && attrs.content) {
+      const urlMatch = /url\s*=\s*['"]?([^'";\s]+)/i.exec(attrs.content)
+      if (urlMatch) {
+        return normalizeImageCandidateUrl(urlMatch[1], baseUrl)
+      }
+    }
+  }
   return ''
 }
 
 function fetchUrlFollowRedirects(
   rawUrl: string,
-  opts: { timeoutMs?: number; maxBytes?: number; allowLocalHttp?: boolean } = {},
+  opts: { timeoutMs?: number; maxBytes?: number; allowLocalHttp?: boolean; userAgent?: string } = {},
   redirectsLeft = 6,
-): Promise<{ finalUrl: string; contentType: string; body: string }> {
+): Promise<{ finalUrl: string; contentType: string; body: string; statusCode: number }> {
   return new Promise((resolve, reject) => {
     let parsed: URL
     try {
@@ -540,7 +822,8 @@ function fetchUrlFollowRedirects(
       return
     }
     const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
-    if (parsed.protocol === 'http:' && !opts.allowLocalHttp && !isLocal) {
+    const originalWasHttp = parsed.protocol === 'http:'
+    if (originalWasHttp && !opts.allowLocalHttp && !isLocal) {
       parsed.protocol = 'https:'
     } else if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       reject(new Error('Protocolo nao suportado'))
@@ -548,14 +831,13 @@ function fetchUrlFollowRedirects(
     }
 
     const client = parsed.protocol === 'http:' ? http : https
-    const maxBytes = opts.maxBytes ?? 409600
-    const timeoutMs = opts.timeoutMs ?? 6000
+    const maxBytes = opts.maxBytes ?? 524288
+    const timeoutMs = opts.timeoutMs ?? 6500
     const req = client.get(
       parsed.toString(),
       {
         headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'User-Agent': opts.userAgent || CHROME_UA,
           Accept: 'text/html,application/xhtml+xml,image/*,*/*;q=0.8',
           'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
         },
@@ -569,15 +851,20 @@ function fetchUrlFollowRedirects(
           resolve(fetchUrlFollowRedirects(nextUrl, opts, redirectsLeft - 1))
           return
         }
-        if (code < 200 || code >= 300) {
+        const ctype = String(res.headers['content-type'] || '').toLowerCase()
+        if (code >= 200 && code < 300 && ctype.startsWith('image/') && !ctype.includes('svg')) {
           res.resume()
-          reject(new Error(`HTTP ${code}`))
+          resolve({ finalUrl: parsed.toString(), contentType: ctype, body: '', statusCode: code })
           return
         }
-        const ctype = String(res.headers['content-type'] || '').toLowerCase()
-        if (ctype.startsWith('image/')) {
+        if (
+          code >= 200 &&
+          code < 300 &&
+          ctype.includes('application/octet-stream') &&
+          /\.(png|jpe?g|gif|webp|bmp|avif)(\?|$)/i.test(parsed.pathname)
+        ) {
           res.resume()
-          resolve({ finalUrl: parsed.toString(), contentType: ctype, body: '' })
+          resolve({ finalUrl: parsed.toString(), contentType: 'image/octet-stream', body: '', statusCode: code })
           return
         }
         const chunks: Buffer[] = []
@@ -591,20 +878,16 @@ function fetchUrlFollowRedirects(
             req.destroy()
           }
         })
-        res.on('end', () => {
+        const finish = () => {
           resolve({
             finalUrl: parsed.toString(),
             contentType: ctype,
             body: Buffer.concat(chunks).toString('utf8'),
+            statusCode: code,
           })
-        })
-        res.on('close', () => {
-          resolve({
-            finalUrl: parsed.toString(),
-            contentType: ctype,
-            body: Buffer.concat(chunks).toString('utf8'),
-          })
-        })
+        }
+        res.on('end', finish)
+        res.on('close', finish)
       },
     )
     req.on('error', (err) => reject(err))
@@ -615,40 +898,140 @@ function fetchUrlFollowRedirects(
   })
 }
 
-export async function resolveRpcImageUrl(
-  rawUrl: string,
-  opts: { timeoutMs?: number; allowLocalHttp?: boolean } = {},
-): Promise<string> {
-  const trimmed = String(rawUrl || '').trim()
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return trimmed
-  if (isDirectImageCdnUrl(trimmed)) {
-    return trimmed.replace(/^http:\/\/(i\.pinimg\.com|i\.imgur\.com|media\.tenor\.com)\//i, 'https://$1/')
-  }
-  if (resolvedImageCache.has(trimmed)) {
-    return resolvedImageCache.get(trimmed) || trimmed
-  }
-
-  let resolved = trimmed
+async function resolveFromOEmbed(html: string, finalUrl: string, timeoutMs = 4500): Promise<string> {
+  const oembedUrl = findOEmbedUrl(html, finalUrl)
+  if (!oembedUrl) return ''
   try {
-    const resp = await fetchUrlFollowRedirects(trimmed, opts)
-    if (resp.contentType.startsWith('image/')) {
-      resolved = resp.finalUrl
-    } else if (resp.body) {
-      const extracted = extractImageFromHtml(resp.body, resp.finalUrl)
-      if (extracted) resolved = extracted
+    const json = (await httpGetJson(oembedUrl, timeoutMs)) as {
+      url?: string
+      thumbnail_url?: string
+      html?: string
+    }
+    const candidates = [json?.url, json?.thumbnail_url].filter((x): x is string => Boolean(x))
+    for (const raw of candidates) {
+      const normalized = normalizeImageCandidateUrl(raw, oembedUrl)
+      if (normalized && isUsefulExtractedImage(normalized)) return normalized
+    }
+    if (typeof json?.html === 'string') {
+      const fromHtml = extractImageFromHtml(json.html, finalUrl)
+      if (fromHtml) return fromHtml
     }
   } catch {
-    resolved = trimmed
+    // ignore oembed failure
+  }
+  return ''
+}
+
+export interface ResolvedRpcImageResult {
+  url: string
+  resolved: boolean
+  isDirectImage: boolean
+  reason?: string
+}
+
+export async function resolveRpcImageUrlDetailed(
+  rawUrl: string,
+  opts: { timeoutMs?: number; allowLocalHttp?: boolean } = {},
+): Promise<ResolvedRpcImageResult> {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return { url: '', resolved: false, isDirectImage: false }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return { url: trimmed, resolved: false, isDirectImage: true } // Discord developer portal asset key
   }
 
-  if (resolved !== trimmed) {
+  const unwrapped = unwrapImageWrapperUrl(trimmed)
+  if (isDirectImageCdnUrl(unwrapped)) {
+    const normalized = unwrapped.replace(/^http:\/\/(i\.pinimg\.com|i\.imgur\.com|media\.tenor\.com)\//i, 'https://$1/')
+    return { url: normalized, resolved: normalized !== trimmed, isDirectImage: true }
+  }
+  if (resolvedImageCache.has(trimmed)) {
+    const cached = resolvedImageCache.get(trimmed) || unwrapped
+    return { url: cached, resolved: cached !== trimmed, isDirectImage: true }
+  }
+
+  let resolved = unwrapped
+  let foundDirectOrExtracted = false
+  let lastStatus = 0
+
+  const tryResponse = async (resp: {
+    finalUrl: string
+    contentType: string
+    body: string
+    statusCode: number
+  }): Promise<string> => {
+    lastStatus = resp.statusCode
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      if (resp.contentType.startsWith('image/') && !resp.contentType.includes('svg')) {
+        return resp.finalUrl
+      }
+      if (resp.body) {
+        const directHtml = extractImageFromHtml(resp.body, resp.finalUrl)
+        if (directHtml) return directHtml
+        const viaOEmbed = await resolveFromOEmbed(resp.body, resp.finalUrl, opts.timeoutMs)
+        if (viaOEmbed) return viaOEmbed
+        const refreshUrl = findMetaRefreshUrl(resp.body, resp.finalUrl)
+        if (refreshUrl && refreshUrl !== resp.finalUrl) {
+          try {
+            const refreshResp = await fetchUrlFollowRedirects(refreshUrl, opts, 3)
+            if (refreshResp.statusCode >= 200 && refreshResp.statusCode < 300) {
+              if (refreshResp.contentType.startsWith('image/')) return refreshResp.finalUrl
+              const afterRefresh = extractImageFromHtml(refreshResp.body, refreshResp.finalUrl)
+              if (afterRefresh) return afterRefresh
+            }
+          } catch {
+            // ignore refresh failure
+          }
+        }
+      }
+    }
+    return ''
+  }
+
+  for (const ua of [CHROME_UA, DISCORD_BOT_UA]) {
+    try {
+      const resp = await fetchUrlFollowRedirects(unwrapped, { ...opts, userAgent: ua })
+      const hit = await tryResponse(resp)
+      if (hit) {
+        resolved = hit
+        foundDirectOrExtracted = true
+        break
+      }
+      // Se 200 OK com HTML sem imagem nenhuma nem erro de acesso, ainda tenta Discordbot UA na proxima iteracao
+    } catch {
+      // tenta fallback UA
+    }
+  }
+
+  if (foundDirectOrExtracted) {
     if (resolvedImageCache.size >= 150) {
       const first = resolvedImageCache.keys().next().value
       if (first !== undefined) resolvedImageCache.delete(first)
     }
     resolvedImageCache.set(trimmed, resolved)
+    return { url: resolved, resolved: resolved !== trimmed, isDirectImage: true }
   }
-  return resolved
+
+  if (unwrapped !== trimmed && isDirectImageCdnUrl(unwrapped)) {
+    return { url: unwrapped, resolved: true, isDirectImage: true }
+  }
+
+  return {
+    url: resolved,
+    resolved: false,
+    isDirectImage: false,
+    reason:
+      lastStatus === 401 || lastStatus === 403
+        ? 'Site bloqueou acesso automático ou exige login.'
+        : 'Nenhuma imagem pública encontrada nessa página.',
+  }
+}
+
+export async function resolveRpcImageUrl(
+  rawUrl: string,
+  opts: { timeoutMs?: number; allowLocalHttp?: boolean } = {},
+): Promise<string> {
+  const res = await resolveRpcImageUrlDetailed(rawUrl, opts)
+  return res.url
 }
 
 function httpGetJson(url: string, timeoutMs = 4000): Promise<unknown> {

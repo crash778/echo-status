@@ -261,6 +261,7 @@ export function LyricsPage() {
     setCustomText((prev) => (prev.trim() ? `${prev.trimEnd()}\n${tag}` : tag))
   }
   const [musicOverlayOpen, setMusicOverlayOpen] = useState(false)
+  const [showPlayerPanel, setShowPlayerPanel] = useState(false)
   const [musicCfg, setMusicCfg] = useState<MusicOverlayConfig>(DEFAULT_MUSIC_OVERLAY_CONFIG)
 
   useEffect(() => {
@@ -576,7 +577,6 @@ export function LyricsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold text-white">{t.lyrics.title}</h1>
-            <p className="text-xs text-neutral-400">{t.lyrics.subtitle}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -675,32 +675,23 @@ export function LyricsPage() {
         </div>
       </section>
 
-      {/* Music Player In-Game (Estilo Irineu Hub 100% Legitimo no CS2 e outros jogos) */}
+      {/* Music Player In-Game */}
       <section className="echo-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Gamepad2 size={16} className="texto-neon" />
-              <h2 className="text-sm font-bold text-white">
-                {lang === 'en'
-                  ? 'In-Game Music Player (CS2 & Borderless Games)'
-                  : 'Music Player In-Game (CS2 & Jogos · 100% Legítimo)'}
-              </h2>
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
-                  musicOverlayOpen
-                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                    : 'border-white/10 bg-black/50 text-neutral-400'
-                }`}
-              >
-                {musicOverlayOpen ? 'ATIVO' : 'OCULTO'}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-neutral-400">
-              {lang === 'en'
-                ? 'Dynamic Island HUD Card + Floating calligraphic lyrics without Lua/injection. Use Fullscreen Windowed in CS2.'
-                : 'HUD Card (capa + equalizador WASAPI + controles) e Letras Flutuantes acima da mira sem Lua nem leitura de memória. Deixe o CS2/jogo em Tela Cheia em Janela.'}
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Gamepad2 size={16} className="texto-neon" />
+            <h2 className="text-sm font-bold text-white">
+              {lang === 'en' ? 'In-Game Music Player' : 'Music Player In-Game'}
+            </h2>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                musicOverlayOpen
+                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                  : 'border-white/10 bg-black/50 text-neutral-400'
+              }`}
+            >
+              {musicOverlayOpen ? 'ATIVO' : 'OCULTO'}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -717,11 +708,11 @@ export function LyricsPage() {
               <span>
                 {musicOverlayOpen
                   ? lang === 'en'
-                    ? 'Hide Player (Alt+Shift+K)'
-                    : 'Ocultar Player (Alt+Shift+K)'
+                    ? 'Hide Player'
+                    : 'Ocultar Player'
                   : lang === 'en'
-                    ? 'Show Player (Alt+Shift+K)'
-                    : 'Abrir Player (Alt+Shift+K)'}
+                    ? 'Show Player'
+                    : 'Abrir Player'}
               </span>
             </button>
 
@@ -733,26 +724,33 @@ export function LyricsPage() {
                   ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
                   : 'border-white/10 bg-white/5 text-neutral-300 hover:bg-white/10'
               }`}
-              title={
-                lang === 'en'
-                  ? 'Unlock to drag card above radar and use Prev/Play/Next'
-                  : 'Destrava o card para arrastar acima do radar, escalar e clicar Prev/Play/Next'
-              }
             >
               {musicCfg.clickThrough ? <Lock size={13} /> : <Unlock size={13} />}
               <span>
                 {musicCfg.clickThrough
                   ? lang === 'en'
-                    ? 'Unlock Card (Alt+Shift+U)'
-                    : 'Mover/Controlar (Alt+Shift+U)'
+                    ? 'Unlock Card'
+                    : 'Mover Card'
                   : lang === 'en'
-                    ? 'Lock Clicks (Alt+Shift+U)'
-                    : 'Travar Cliques (Alt+Shift+U)'}
+                    ? 'Lock Clicks'
+                    : 'Travar Cliques'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPlayerPanel((v) => !v)}
+              className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-neutral-300 hover:bg-white/10 hover:text-white"
+            >
+              {showPlayerPanel
+                ? lang === 'en' ? 'Hide Options' : 'Ocultar Opções'
+                : lang === 'en' ? 'Options' : 'Opções'}
             </button>
           </div>
         </div>
 
+        {showPlayerPanel && (
+        <>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 border-t border-white/10 pt-3">
           <button
             type="button"
@@ -900,44 +898,37 @@ export function LyricsPage() {
             </div>
           </label>
         </div>
+        </>
+        )}
       </section>
 
       {/* IA Auditiva & Pesquisa Profunda (Ouvir Musica Inteira + Transcricao) */}
       <section className="echo-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Brain size={16} className="texto-neon" />
-              <h2 className="text-sm font-bold text-white">
-                {lang === 'en'
-                  ? 'Audio AI & Deep Research (Full-Song Listener)'
-                  : 'IA Auditiva & Pesquisa Profunda (Ouvir Música Completa)'}
-              </h2>
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
-                  ai?.active
-                    ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-300'
-                    : ai?.installed || (ai?.engineMode === 'cloud' && ai?.hasCloudKey)
-                      ? 'border-cyan-500/35 bg-cyan-500/15 text-cyan-200'
-                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                }`}
-              >
-                {ai?.active
-                  ? (ai.phase || 'ACTIVE').toUpperCase()
-                  : ai?.engineMode === 'cloud' && ai?.hasCloudKey
-                    ? `CLOUD (${String(ai.cloudProvider || 'groq').toUpperCase()})`
-                    : ai?.installed
-                      ? `WHISPER ${(ai.modelSize || 'base').toUpperCase()} PRONTO`
-                      : lang === 'en'
-                        ? 'LOCAL MODEL NOT INSTALLED'
-                        : 'MODELO LOCAL NÃO INSTALADO'}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-neutral-400">
-              {lang === 'en'
-                ? 'Researches Deezer, iTunes, Letras & LRCLIB deeply; if missing or unsynced, listens to the full song via system audio (WASAPI), aligns or transcribes every line and alerts you in a Chat Box.'
-                : 'Pesquisa Deezer, iTunes, Letras e todas as fontes; se não achar letra sincronizada, ouve a música inteira pelo áudio do PC, transcreve/sincroniza os versos e avisa num Chat Box.'}
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Brain size={16} className="texto-neon" />
+            <h2 className="text-sm font-bold text-white">
+              {lang === 'en' ? 'Audio AI (Full-Song Listener)' : 'IA Auditiva'}
+            </h2>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                ai?.active
+                  ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-300'
+                  : ai?.installed || (ai?.engineMode === 'cloud' && ai?.hasCloudKey)
+                    ? 'border-cyan-500/35 bg-cyan-500/15 text-cyan-200'
+                    : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+              }`}
+            >
+              {ai?.active
+                ? (ai.phase || 'ACTIVE').toUpperCase()
+                : ai?.engineMode === 'cloud' && ai?.hasCloudKey
+                  ? `CLOUD (${String(ai.cloudProvider || 'groq').toUpperCase()})`
+                  : ai?.installed
+                    ? `WHISPER ${(ai.modelSize || 'base').toUpperCase()} PRONTO`
+                    : lang === 'en'
+                      ? 'LOCAL MODEL NOT INSTALLED'
+                      : 'MODELO LOCAL NÃO INSTALADO'}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

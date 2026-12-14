@@ -126,12 +126,24 @@ export const api = {
     newUid?: number | string
     newUsername?: string
     newRole?: string
+    newRoles?: string[]
     swapIfTaken?: boolean
     revokeHwid?: boolean
   }) =>
     call<{ ok: boolean; user?: AuthUserInfo; users?: AuthUserInfo[]; error?: string }>(
       'POST',
       '/api/admin/users/update',
+      payload,
+    ),
+
+  bulkUpdateAdminRoles: (payload: {
+    targetUids: number[]
+    roles: string[]
+    mode?: 'set' | 'add' | 'remove'
+  }) =>
+    call<{ ok: boolean; updatedCount?: number; users?: AuthUserInfo[]; error?: string }>(
+      'POST',
+      '/api/admin/users/bulk-roles',
       payload,
     ),
 
@@ -333,6 +345,9 @@ export const api = {
   }) => call<ChatSummary & { ok: boolean; error?: string }>('POST', '/api/chat/config', payload),
 
   markChatRead: () => call<{ ok: boolean }>('POST', '/api/chat/mark-read'),
+
+  dismissChatAnnouncement: (key: string) =>
+    call<{ ok: boolean; dismissedAnnouncementKeys?: string[] }>('POST', '/api/chat/dismiss-announcement', { key }),
 
   moderateChat: (payload: {
     action: string

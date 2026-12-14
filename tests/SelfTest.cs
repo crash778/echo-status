@@ -1192,6 +1192,7 @@ internal static class SelfTest
             string expectedOtp = "482915";
             string trustedHwidOnServer = "";
             string activeToken = "sess-tok-u1";
+            bool failAutoLoginOnce = true;
 
             Task authLoop = Task.Run(async delegate
             {
@@ -1235,6 +1236,7 @@ internal static class SelfTest
                             string firstLine = reqTxt.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)[0];
                             int bodySep = reqTxt.IndexOf("\r\n\r\n", StringComparison.Ordinal);
                             string reqBody = bodySep >= 0 ? reqTxt.Substring(bodySep + 4) : "";
+                            string headerText = bodySep >= 0 ? reqTxt.Substring(0, bodySep) : reqTxt;
 
                             string statusLine = "200 OK";
                             string jsonResp = "{\"ok\":true}";
@@ -1276,7 +1278,13 @@ internal static class SelfTest
                             }
                             else if (firstLine.Contains("POST /v1/auth/auto-login"))
                             {
-                                if (!string.IsNullOrEmpty(trustedHwidOnServer) && reqBody.Contains(trustedHwidOnServer))
+                                if (failAutoLoginOnce)
+                                {
+                                    failAutoLoginOnce = false;
+                                    statusLine = "503 Service Unavailable";
+                                    jsonResp = "{\"ok\":false,\"error\":\"Server waking up\"}";
+                                }
+                                else if (!string.IsNullOrEmpty(trustedHwidOnServer) && reqBody.Contains(trustedHwidOnServer))
                                 {
                                     jsonResp = "{\"ok\":true,\"authenticated\":true,\"user\":{\"uid\":1,\"username\":\"joao\",\"email\":\"joao@echo.test\",\"maskedEmail\":\"jo**@echo.test\",\"isVerified\":true,\"isOwner\":false,\"role\":\"member\",\"hasTrustedHwid\":true}}";
                                 }
@@ -1284,6 +1292,19 @@ internal static class SelfTest
                                 {
                                     statusLine = "401 Unauthorized";
                                     jsonResp = "{\"ok\":false,\"hwidMismatch\":true,\"error\":\"Hardware alterado.\"}";
+                                }
+                            }
+                            else if (firstLine.Contains("POST /v1/rpc/images"))
+                            {
+                                if (headerText.IndexOf("Bearer " + activeToken, StringComparison.OrdinalIgnoreCase) >= 0 && reqBody.Contains("\"dataBase64\""))
+                                {
+                                    statusLine = "201 Created";
+                                    jsonResp = "{\"ok\":true,\"id\":\"abcdef0123456789abcdef01\",\"fileName\":\"abcdef0123456789abcdef01.png\",\"mimeType\":\"image/png\",\"bytes\":16,\"url\":\"https://echostatus-auth.onrender.com/v1/rpc/images/abcdef0123456789abcdef01.png\"}";
+                                }
+                                else
+                                {
+                                    statusLine = "401 Unauthorized";
+                                    jsonResp = "{\"ok\":false,\"error\":\"Sessao invalida.\"}";
                                 }
                             }
                             else if (firstLine.Contains("POST /v1/auth/login"))
@@ -1337,12 +1358,19 @@ internal static class SelfTest
                     "Valid 6-digit verification must log user in as UID 1");
                 Assert(AuthGate.HasRememberedSession(), "Remember-Me DPAPI session file must be saved");
 
-                // Reinicio no mesmo hardware -> auto-login entra direto
+                // Bloqueio manual nao auto-loga imediatamente; novo boot com Lembre-me aguarda cold-start 503 e entra direto
                 AuthGate.LockSession();
-                Assert(!AuthGate.IsAuthenticated, "Session must start locked after LockSession");
-                AuthResult autoOk = AuthGate.TryAutoLoginAsync().GetAwaiter().GetResult();
+                Assert(!AuthGate.IsAuthenticated && AuthGate.WasManuallyLocked, "LockSession must set WasManuallyLocked");
+                AuthResult lockedSkip = AuthGate.EnsureAutoLoginAttemptedAsync().GetAwaiter().GetResult();
+                Assert(!lockedSkip.Authenticated && !AuthGate.IsAuthenticated,
+                    "EnsureAutoLoginAttemptedAsync must respect manual LockSession");
+
+                AuthGate.ResetForTests();
+                Assert(!AuthGate.WasManuallyLocked && AuthGate.HasRememberedSession(),
+                    "Fresh boot state must keep Remember-Me file unlocked for auto-login");
+                AuthResult autoOk = AuthGate.EnsureAutoLoginAttemptedAsync().GetAwaiter().GetResult();
                 Assert(autoOk.Ok && autoOk.Authenticated && AuthGate.IsAuthenticated,
-                    "Remember-Me auto-login must succeed on identical HWID");
+                    "Remember-Me EnsureAutoLoginAttemptedAsync must recover from transient 503 cold-start and sign in directly on identical HWID");
                 Assert(!AuthGate.IsCurrentUserOwner(), "UID 1 must not be treated as Owner UID 0");
 
                 // Simulando formatacao ou troca de placa-mae -> Lembre de mim eh invalidado imediatamente
@@ -1361,6 +1389,13 @@ internal static class SelfTest
                 AuthResult reVerify = AuthGate.VerifyEmailCodeAsync("chg-2", expectedOtp, true).GetAwaiter().GetResult();
                 Assert(reVerify.Ok && reVerify.Authenticated && AuthGate.IsAuthenticated,
                     "Re-verifying 6-digit code must unlock and bind new HWID");
+
+                // Upload de imagem do PC para Rich Presence usa a sessao do usuario logado
+                AuthApiResponse upImg = AuthGate.UploadRpcImageAsync("iVBORw0KGgoAAAANSUhEUg==", "capa.png").GetAwaiter().GetResult();
+                Assert(upImg.Ok && upImg.StatusCode == 201 && Convert.ToString(upImg.Data["url"]).EndsWith(".png"),
+                    "Authenticated user must upload local RPC image and receive HTTPS URL");
+                AuthApiResponse upEmpty = AuthGate.UploadRpcImageAsync("", null).GetAwaiter().GetResult();
+                Assert(!upEmpty.Ok && upEmpty.StatusCode == 400, "Empty RPC image upload must be rejected locally");
 
                 // Usuario comum UID 1 nao pode chamar admin endpoints
                 AuthApiResponse nonOwnerAdmin = AuthGate.AdminOverviewAsync().GetAwaiter().GetResult();
@@ -1727,6 +1762,18 @@ internal static class SelfTest
                 HttpResponseMessage remCustRes = await http.SendAsync(remCustReq);
                 Assert(remCustRes.StatusCode == HttpStatusCode.OK && !CustomLyricsStore.HasCustom("custom-funk::mc"),
                     "POST /api/lyrics/custom remove=true must clear saved custom lyrics");
+
+                // 6d. Anuncio dispensado fica salvo no disco e continua oculto no /api/state
+                var dismReq = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/api/chat/dismiss-announcement");
+                dismReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bridge.AuthToken);
+                dismReq.Content = new StringContent("{\"key\":\"ann-123|1700000|Aviso geral\"}", Encoding.UTF8, "application/json");
+                HttpResponseMessage dismRes = await http.SendAsync(dismReq);
+                string dismJson = await dismRes.Content.ReadAsStringAsync();
+                Assert(dismRes.StatusCode == HttpStatusCode.OK && dismJson.Contains("ann-123|1700000|Aviso geral"),
+                    "POST /api/chat/dismiss-announcement must persist dismissed key: " + dismJson);
+                string stDismissJson = await (await http.SendAsync(new HttpRequestMessage(HttpMethod.Get, baseUrl + "/api/state") { Headers = { { "Authorization", "Bearer " + bridge.AuthToken } } })).Content.ReadAsStringAsync();
+                Assert(stDismissJson.Contains("ann-123|1700000|Aviso geral"),
+                    "GET /api/state must include persisted dismissedAnnouncementKeys across restarts");
 
                 // 7. Lock session volta a bloquear /api/state
                 var lockReq = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/api/auth/lock");

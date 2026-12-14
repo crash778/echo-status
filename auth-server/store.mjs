@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -22,13 +23,84 @@ import { DEFAULT_WELCOME_MESSAGE } from './mailer.mjs'
 const CODE_TTL_MS = 15 * 60 * 1000
 const RESEND_COOLDOWN_MS = 30 * 1000
 const MAX_CODE_ATTEMPTS = 5
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000
+const MAX_RPC_IMAGE_BYTES = 2 * 1024 * 1024
+const RPC_IMAGE_CACHE_MAX = 32
 const ASSIGNABLE_ROLES = new Set(['member', 'vip', 'staff', 'adm', 'dev'])
+const ROLE_PRIORITY = ['dono', 'dev', 'adm', 'staff', 'vip', 'member']
+
+function detectImageMimeFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return null
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { mimeType: 'image/png', ext: 'png' }
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mimeType: 'image/jpeg', ext: 'jpg' }
+  }
+  // GIF87a / GIF89a
+  if (
+    buf[0] === 0x47 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) &&
+    buf[5] === 0x61
+  ) {
+    return { mimeType: 'image/gif', ext: 'gif' }
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { mimeType: 'image/webp', ext: 'webp' }
+  }
+  return null
+}
 
 function normalizeUserRole(rawRole) {
   const clean = String(rawRole || '').trim().toLowerCase()
   if (clean === 'membro') return 'member'
   return clean
+}
+
+function normalizeUserRolesList(rawRoles, fallbackRole = 'member', isOwner = false) {
+  if (isOwner) return ['dono']
+  const rawList = Array.isArray(rawRoles)
+    ? rawRoles
+    : typeof rawRoles === 'string' && rawRoles.trim().length > 0
+      ? rawRoles.split(',')
+      : [fallbackRole || 'member']
+
+  const valid = []
+  for (const item of rawList) {
+    const clean = normalizeUserRole(item)
+    if (ASSIGNABLE_ROLES.has(clean) && !valid.includes(clean)) {
+      valid.push(clean)
+    }
+  }
+  const elevated = valid.filter((r) => r !== 'member')
+  const list = elevated.length > 0 ? elevated : ['member']
+  list.sort((a, b) => ROLE_PRIORITY.indexOf(a) - ROLE_PRIORITY.indexOf(b))
+  return list
+}
+
+function getPrimaryRoleFromList(roles, isOwner = false) {
+  if (isOwner) return 'dono'
+  const list = normalizeUserRolesList(roles, 'member', false)
+  return list[0] || 'member'
 }
 
 export class AuthStore {
@@ -39,6 +111,7 @@ export class AuthStore {
     this.storage = storage
     this.queue = Promise.resolve()
     this._dirty = false
+    this._rpcImageCache = new Map()
     this.data = this._loadFromDisk()
   }
 
@@ -208,14 +281,18 @@ export class AuthStore {
   }
 
   _sanitizeUser(u) {
+    const isOwner = u.uid === 0 || Boolean(u.isOwner)
+    const roles = normalizeUserRolesList(u.roles, u.role || 'member', isOwner)
+    const primaryRole = getPrimaryRoleFromList(roles, isOwner)
     return {
       uid: u.uid,
       username: u.username,
       email: u.email,
       maskedEmail: maskEmail(u.email),
       isVerified: Boolean(u.isVerified),
-      isOwner: u.uid === 0 || Boolean(u.isOwner),
-      role: u.uid === 0 || u.isOwner ? 'dono' : u.role || 'member',
+      isOwner,
+      role: primaryRole,
+      roles,
       hasTrustedHwid: Boolean(u.trustedHwidHash),
       trustedHwidPreview: u.trustedHwidHash ? `${u.trustedHwidHash.slice(0, 10)}...` : '',
       inviteUsed: u.inviteUsed || '',
@@ -268,6 +345,7 @@ export class AuthStore {
         isVerified: true,
         isOwner: true,
         role: 'dono',
+        roles: ['dono'],
         trustedHwidHash: HWID_REGEX.test(hwidHash) ? hwidHash.toLowerCase() : '',
         inviteUsed: 'OWNER_ROOT',
         createdAtMs: now,
@@ -316,6 +394,7 @@ export class AuthStore {
         isVerified: true,
         isOwner: true,
         role: 'dono',
+        roles: ['dono'],
         trustedHwidHash: normHwid,
         inviteUsed: 'OWNER_ROOT',
         createdAtMs: now,
@@ -405,6 +484,7 @@ export class AuthStore {
           isVerified: true,
           isOwner: false,
           role: 'member',
+          roles: ['member'],
           trustedHwidHash: normHwid,
           inviteUsed: inviteSnapshot.code,
           createdAtMs: now,
@@ -583,6 +663,7 @@ export class AuthStore {
           isVerified: true,
           isOwner: false,
           role: 'member',
+          roles: ['member'],
           trustedHwidHash: normHwid,
           inviteUsed: invite.code,
           createdAtMs: now,
@@ -670,66 +751,6 @@ export class AuthStore {
         }
       }
 
-      const mailSummary = this.mailer.getSafeSummary()
-      if (!mailSummary.configured || mailSummary.welcomeOnly) {
-        const inviteSnapshot = this.data.invites.find((inv) => inv.code === normInvite)
-        const { saltHex, hashHex } = hashPasswordScrypt(password)
-        const now = Date.now()
-        const uid = this._allocateNextFreeUid()
-        const user = {
-          uid,
-          username: cleanUser,
-          email: cleanEmail,
-          passwordHash: hashHex,
-          passwordSalt: saltHex,
-          isVerified: true,
-          isOwner: false,
-          role: 'member',
-          trustedHwidHash: normHwid,
-          inviteUsed: inviteSnapshot.code,
-          createdAtMs: now,
-          lastLoginMs: now,
-          updatedAtMs: now,
-        }
-        this.data.users.push(user)
-        inviteSnapshot.usedCount++
-        if (!Array.isArray(inviteSnapshot.usedByUids)) inviteSnapshot.usedByUids = []
-        inviteSnapshot.usedByUids.push(uid)
-        const sessionToken = this._issueSession(uid, normHwid, Boolean(rememberMe))
-        this._saveToDisk()
-
-        let welcomeEmailSent = false
-        if (mailSummary.configured && typeof this.mailer.sendWelcomeEmail === 'function') {
-          try {
-            const sent = await this.mailer.sendWelcomeEmail({
-              to: cleanEmail,
-              username: cleanUser,
-              uid,
-            })
-            welcomeEmailSent = Boolean(sent && sent.delivered)
-          } catch {
-            welcomeEmailSent = false
-          }
-        }
-
-        const welcomeMessage = String(
-          this.mailer.config?.template?.welcomeText || DEFAULT_WELCOME_MESSAGE,
-        ).trim()
-
-        return {
-          ok: true,
-          status: 200,
-          authenticated: true,
-          verificationRequired: false,
-          welcomeOnly: true,
-          welcomeEmailSent,
-          welcomeMessage,
-          sessionToken,
-          rememberMe: Boolean(rememberMe),
-          user: this._sanitizeUser(user),
-        }
-      }
-
       const code = generate6DigitCode()
       const mailRes = await this.mailer.sendVerificationEmail({
         to: ch.email,
@@ -808,67 +829,7 @@ export class AuthStore {
         const hadPreviousHwid = Boolean(user.trustedHwidHash)
         this._revokeUserSessions(user.uid)
 
-        const mailSummary = this.mailer.getSafeSummary()
-      if (!mailSummary.configured || mailSummary.welcomeOnly) {
-        const inviteSnapshot = this.data.invites.find((inv) => inv.code === normInvite)
-        const { saltHex, hashHex } = hashPasswordScrypt(password)
-        const now = Date.now()
-        const uid = this._allocateNextFreeUid()
-        const user = {
-          uid,
-          username: cleanUser,
-          email: cleanEmail,
-          passwordHash: hashHex,
-          passwordSalt: saltHex,
-          isVerified: true,
-          isOwner: false,
-          role: 'member',
-          trustedHwidHash: normHwid,
-          inviteUsed: inviteSnapshot.code,
-          createdAtMs: now,
-          lastLoginMs: now,
-          updatedAtMs: now,
-        }
-        this.data.users.push(user)
-        inviteSnapshot.usedCount++
-        if (!Array.isArray(inviteSnapshot.usedByUids)) inviteSnapshot.usedByUids = []
-        inviteSnapshot.usedByUids.push(uid)
-        const sessionToken = this._issueSession(uid, normHwid, Boolean(rememberMe))
-        this._saveToDisk()
-
-        let welcomeEmailSent = false
-        if (mailSummary.configured && typeof this.mailer.sendWelcomeEmail === 'function') {
-          try {
-            const sent = await this.mailer.sendWelcomeEmail({
-              to: cleanEmail,
-              username: cleanUser,
-              uid,
-            })
-            welcomeEmailSent = Boolean(sent && sent.delivered)
-          } catch {
-            welcomeEmailSent = false
-          }
-        }
-
-        const welcomeMessage = String(
-          this.mailer.config?.template?.welcomeText || DEFAULT_WELCOME_MESSAGE,
-        ).trim()
-
-        return {
-          ok: true,
-          status: 200,
-          authenticated: true,
-          verificationRequired: false,
-          welcomeOnly: true,
-          welcomeEmailSent,
-          welcomeMessage,
-          sessionToken,
-          rememberMe: Boolean(rememberMe),
-          user: this._sanitizeUser(user),
-        }
-      }
-
-      const code = generate6DigitCode()
+        const code = generate6DigitCode()
         const challengeId = generateSessionToken().slice(0, 32)
         const mailRes = await this.mailer.sendVerificationEmail({
           to: user.email,
@@ -974,6 +935,7 @@ export class AuthStore {
       }
 
       user.lastLoginMs = now
+      session.expiresAtMs = now + SESSION_TTL_MS
       this._saveToDisk()
       return {
         ok: true,
@@ -995,7 +957,7 @@ export class AuthStore {
     })
   }
 
-  _requireOwnerSession(sessionToken, hwidHash = '') {
+  _requireAuthenticatedSession(sessionToken, hwidHash = '') {
     const cleanTok = String(sessionToken || '').trim()
     if (!cleanTok) {
       return { error: { ok: false, status: 401, error: 'Token de sessão ausente.' } }
@@ -1011,11 +973,24 @@ export class AuthStore {
       return { error: { ok: false, status: 403, error: 'Sessão pertence a outro hardware.' } }
     }
     const user = this.data.users.find((u) => u.uid === session.uid)
-    const role = normalizeUserRole(user?.role || '')
-    if (!user || (user.uid !== 0 && !user.isOwner && role !== 'dev' && role !== 'dono')) {
-      return { error: { ok: false, status: 403, error: 'Acesso restrito ao Dono (UID 0) ou cargo DEV.' } }
+    if (!user) {
+      return { error: { ok: false, status: 401, error: 'Conta vinculada à sessão não encontrada.' } }
     }
     return { user, session }
+  }
+
+  _requireOwnerSession(sessionToken, hwidHash = '') {
+    const auth = this._requireAuthenticatedSession(sessionToken, hwidHash)
+    if (auth.error) return auth
+    const roles = normalizeUserRolesList(
+      auth.user?.roles,
+      auth.user?.role || 'member',
+      auth.user?.uid === 0 || Boolean(auth.user?.isOwner),
+    )
+    if (auth.user.uid !== 0 && !auth.user.isOwner && !roles.includes('dev') && !roles.includes('dono')) {
+      return { error: { ok: false, status: 403, error: 'Acesso restrito ao Dono (UID 0) ou cargo DEV.' } }
+    }
+    return auth
   }
 
   async getAdminOverview({ sessionToken, hwidHash }) {
@@ -1099,6 +1074,7 @@ export class AuthStore {
     newUid,
     newUsername,
     newRole,
+    newRoles,
     swapIfTaken = true,
     revokeHwid = false,
   }) {
@@ -1150,37 +1126,55 @@ export class AuthStore {
         target.updatedAtMs = now
       }
 
-      if (typeof newRole === 'string' && newRole.trim().length > 0) {
-        const cleanRole = normalizeUserRole(newRole)
-        if (cleanRole === 'dono') {
-          if (!targetIsRootOwner) {
-            return { ok: false, status: 400, error: 'O cargo Dono é exclusivo do UID #0.' }
+      const hasRolesUpdate =
+        Array.isArray(newRoles) || (typeof newRole === 'string' && newRole.trim().length > 0)
+      if (hasRolesUpdate) {
+        const rawRequested = Array.isArray(newRoles)
+          ? newRoles
+          : typeof newRole === 'string' && newRole.includes(',')
+            ? newRole.split(',')
+            : [newRole]
+
+        const cleanedReq = []
+        for (const item of rawRequested) {
+          const clean = normalizeUserRole(item)
+          if (!clean) continue
+          if (clean === 'dono') {
+            if (!targetIsRootOwner) {
+              return { ok: false, status: 400, error: 'O cargo Dono é exclusivo do UID #0.' }
+            }
+          } else if (!ASSIGNABLE_ROLES.has(clean)) {
+            return {
+              ok: false,
+              status: 400,
+              error: 'Cargo inválido. Use: member, vip, staff, adm ou dev.',
+            }
+          } else if (!cleanedReq.includes(clean)) {
+            cleanedReq.push(clean)
           }
-        } else if (!ASSIGNABLE_ROLES.has(cleanRole)) {
+        }
+
+        if (targetIsRootOwner) {
           return {
             ok: false,
-            status: 400,
-            error: 'Cargo inválido. Use: member, vip, staff, adm ou dev.',
+            status: 403,
+            error: 'O cargo do Dono (UID #0) não pode ser alterado.',
           }
-        } else {
-          if (targetIsRootOwner) {
-            return {
-              ok: false,
-              status: 403,
-              error: 'O cargo do Dono (UID #0) não pode ser alterado.',
-            }
-          }
-          const currentTargetRole = normalizeUserRole(target.role || 'member')
-          if ((cleanRole === 'dev' || currentTargetRole === 'dev') && !actorIsRootOwner) {
-            return {
-              ok: false,
-              status: 403,
-              error: 'Apenas o Dono (UID #0) pode atribuir ou remover o cargo DEV.',
-            }
-          }
-          target.role = cleanRole
-          target.updatedAtMs = now
         }
+
+        const nextRoles = normalizeUserRolesList(cleanedReq, 'member', false)
+        const currentRoles = normalizeUserRolesList(target.roles, target.role || 'member', false)
+        const devToggled = currentRoles.includes('dev') !== nextRoles.includes('dev')
+        if (devToggled && !actorIsRootOwner) {
+          return {
+            ok: false,
+            status: 403,
+            error: 'Apenas o Dono (UID #0) pode atribuir ou remover o cargo DEV.',
+          }
+        }
+        target.roles = nextRoles
+        target.role = getPrimaryRoleFromList(nextRoles, false)
+        target.updatedAtMs = now
       }
 
       if (newUid !== undefined && newUid !== null && newUid !== '') {
@@ -1239,6 +1233,97 @@ export class AuthStore {
     })
   }
 
+  async bulkUpdateRoles({ sessionToken, hwidHash, targetUids, roles, mode = 'set' }) {
+    return this._withLock(() => {
+      const auth = this._requireOwnerSession(sessionToken, hwidHash)
+      if (auth.error) return auth.error
+
+      const actorIsRootOwner = auth.user.uid === 0 || Boolean(auth.user.isOwner)
+      const normMode = mode === 'add' || mode === 'remove' ? mode : 'set'
+      const uidList = Array.isArray(targetUids)
+        ? [...new Set(targetUids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 0))]
+        : []
+      if (uidList.length === 0) {
+        return { ok: false, status: 400, error: 'Selecione pelo menos 1 usuário.' }
+      }
+
+      const rawReq = Array.isArray(roles)
+        ? roles
+        : typeof roles === 'string'
+          ? roles.split(',')
+          : []
+      const cleanReq = []
+      for (const r of rawReq) {
+        const c = normalizeUserRole(r)
+        if (!c) continue
+        if (c === 'dono') {
+          return { ok: false, status: 400, error: 'O cargo Dono é exclusivo do UID #0.' }
+        }
+        if (!ASSIGNABLE_ROLES.has(c)) {
+          return { ok: false, status: 400, error: 'Cargo inválido. Use: member, vip, staff, adm ou dev.' }
+        }
+        if (!cleanReq.includes(c)) cleanReq.push(c)
+      }
+      if (cleanReq.length === 0) {
+        return { ok: false, status: 400, error: 'Escolha pelo menos 1 cargo.' }
+      }
+
+      const targets = []
+      for (const uid of uidList) {
+        const u = this.data.users.find((x) => x.uid === uid)
+        if (!u) continue
+        if (u.uid === 0 || u.isOwner) continue
+        targets.push(u)
+      }
+      if (targets.length === 0) {
+        return { ok: false, status: 400, error: 'Nenhum usuário editável selecionado (UID #0 é protegido).' }
+      }
+
+      const now = Date.now()
+      const pendingUpdates = []
+      for (const target of targets) {
+        const cur = normalizeUserRolesList(target.roles, target.role || 'member', false)
+        let nextList
+        if (normMode === 'add') {
+          nextList = normalizeUserRolesList([...cur, ...cleanReq], 'member', false)
+        } else if (normMode === 'remove') {
+          const removeSet = new Set(cleanReq)
+          nextList = normalizeUserRolesList(
+            cur.filter((r) => !removeSet.has(r)),
+            'member',
+            false,
+          )
+        } else {
+          nextList = normalizeUserRolesList(cleanReq, 'member', false)
+        }
+
+        const devChanged = cur.includes('dev') !== nextList.includes('dev')
+        if (devChanged && !actorIsRootOwner) {
+          return {
+            ok: false,
+            status: 403,
+            error: 'Apenas o Dono (UID #0) pode atribuir ou remover o cargo DEV.',
+          }
+        }
+        pendingUpdates.push({ target, nextList })
+      }
+
+      for (const item of pendingUpdates) {
+        item.target.roles = item.nextList
+        item.target.role = getPrimaryRoleFromList(item.nextList, false)
+        item.target.updatedAtMs = now
+      }
+
+      this._saveToDisk()
+      return {
+        ok: true,
+        status: 200,
+        updatedCount: pendingUpdates.length,
+        users: [...this.data.users].sort((a, b) => a.uid - b.uid).map((u) => this._sanitizeUser(u)),
+      }
+    })
+  }
+
   async updateMailConfig({ sessionToken, hwidHash, configPatch, persistMailConfig }) {
     return this._withLock(async () => {
       const auth = this._requireOwnerSession(sessionToken, hwidHash)
@@ -1270,5 +1355,135 @@ export class AuthStore {
       })
       return { ok: true, status: 200, delivery: res }
     })
+  }
+
+  _cacheRpcImage(id, record) {
+    if (!id || !record) return
+    if (this._rpcImageCache.size >= RPC_IMAGE_CACHE_MAX) {
+      const oldest = this._rpcImageCache.keys().next().value
+      if (oldest !== undefined) this._rpcImageCache.delete(oldest)
+    }
+    this._rpcImageCache.set(id, record)
+  }
+
+  _getRpcImageDiskPath(id) {
+    if (!this.dbPath || this.dbPath === ':memory:') return ''
+    return path.join(path.dirname(this.dbPath), 'rpc-images', `${id}.json`)
+  }
+
+  async saveRpcImage({ sessionToken, hwidHash, dataBase64 }) {
+    const auth = await this._withLock(() => this._requireAuthenticatedSession(sessionToken, hwidHash))
+    if (auth.error) return auth.error
+
+    const raw = String(dataBase64 || '')
+      .trim()
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+      .replace(/\s+/g, '')
+    if (!raw) {
+      return { ok: false, status: 400, error: 'Imagem vazia ou inválida.' }
+    }
+    if (!/^[a-zA-Z0-9+/=]+$/.test(raw)) {
+      return { ok: false, status: 400, error: 'Formato base64 inválido para a imagem.' }
+    }
+
+    const buf = Buffer.from(raw, 'base64')
+    if (buf.length < 8) {
+      return { ok: false, status: 400, error: 'Arquivo de imagem corrompido ou muito pequeno.' }
+    }
+    if (buf.length > MAX_RPC_IMAGE_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: 'Imagem muito grande (máximo 2 MB após otimização).',
+      }
+    }
+
+    const detected = detectImageMimeFromBuffer(buf)
+    if (!detected) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Formato não suportado. Use PNG, JPG, GIF ou WEBP válido.',
+      }
+    }
+
+    const id = crypto.randomBytes(12).toString('hex')
+    const fileName = `${id}.${detected.ext}`
+    const record = {
+      id,
+      ext: detected.ext,
+      mimeType: detected.mimeType,
+      bytes: buf.length,
+      uid: auth.user.uid,
+      createdAtMs: Date.now(),
+      dataBase64: buf.toString('base64'),
+    }
+
+    this._cacheRpcImage(id, record)
+    const diskPath = this._getRpcImageDiskPath(id)
+    if (diskPath) {
+      try {
+        fs.mkdirSync(path.dirname(diskPath), { recursive: true })
+        const tmp = `${diskPath}.${process.pid}.tmp`
+        fs.writeFileSync(tmp, JSON.stringify(record), 'utf8')
+        fs.renameSync(tmp, diskPath)
+      } catch {
+        // se falhar em disco efêmero, Upstash e memória mantêm a imagem
+      }
+    }
+    if (this.storage && typeof this.storage.saveRpcImage === 'function') {
+      await this.storage.saveRpcImage(id, record)
+    }
+
+    return {
+      ok: true,
+      status: 201,
+      id,
+      fileName,
+      mimeType: detected.mimeType,
+      bytes: buf.length,
+    }
+  }
+
+  async getRpcImage(rawFileName) {
+    const match = /^([a-f0-9]{16,40})(?:\.(png|jpe?g|gif|webp))?$/i.exec(String(rawFileName || '').trim())
+    if (!match) return null
+    const id = match[1].toLowerCase()
+    const reqExt = (match[2] || '').toLowerCase()
+
+    let record = this._rpcImageCache.get(id) || null
+    if (!record) {
+      const diskPath = this._getRpcImageDiskPath(id)
+      if (diskPath && fs.existsSync(diskPath)) {
+        try {
+          record = JSON.parse(fs.readFileSync(diskPath, 'utf8'))
+        } catch {
+          record = null
+        }
+      }
+    }
+    if (!record && this.storage && typeof this.storage.loadRpcImage === 'function') {
+      try {
+        record = await this.storage.loadRpcImage(id)
+      } catch {
+        record = null
+      }
+    }
+    if (!record || !record.dataBase64 || !record.mimeType) return null
+
+    if (reqExt) {
+      const recExt = String(record.ext || '').toLowerCase()
+      const extMatches = reqExt === recExt || (reqExt === 'jpeg' && recExt === 'jpg')
+      if (!extMatches) return null
+    }
+
+    const buffer = Buffer.from(String(record.dataBase64), 'base64')
+    if (buffer.length === 0) return null
+    this._cacheRpcImage(id, record)
+    return {
+      id,
+      mimeType: String(record.mimeType),
+      buffer,
+    }
   }
 }

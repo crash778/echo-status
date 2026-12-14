@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     restart: () => ipcRenderer.invoke('rpc:restart'),
     fetchAppInfo: (appId: string) => ipcRenderer.invoke('rpc:fetchAppInfo', appId),
     resolveImageUrl: (url: string) => ipcRenderer.invoke('rpc:resolveImageUrl', url),
+    resolveImageUrlDetailed: (url: string) => ipcRenderer.invoke('rpc:resolveImageUrlDetailed', url),
+    pickAndUploadImage: () => ipcRenderer.invoke('rpc:pickAndUploadImage'),
     syncContext: (ctx: Record<string, unknown>) => ipcRenderer.send('rpc:syncContext', ctx),
     onStatus: (cb: (status: Record<string, unknown>) => void) => {
       const listener = (_event: unknown, status: Record<string, unknown>) => cb(status)

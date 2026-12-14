@@ -67,6 +67,7 @@ function buildUpdateFeedPayload({ req, channel, updateConfig }) {
 }
 
 const MAX_BODY_BYTES = 128 * 1024
+const MAX_RPC_IMAGE_BODY_BYTES = 3 * 1024 * 1024
 
 function createRateLimiter(windowMs = 60_000, maxHits = 45) {
   const buckets = new Map()
@@ -98,13 +99,13 @@ function sendJson(res, status, payload) {
   res.end(body)
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let total = 0
     req.on('data', (chunk) => {
       total += chunk.length
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBytes) {
         reject(new Error('Payload muito grande.'))
         req.destroy()
         return
@@ -186,6 +187,27 @@ export function createAuthHttpHandler({ store, persistMailConfig, updateConfig =
         return
       }
 
+      if (path.startsWith('/v1/rpc/images/') && (method === 'GET' || method === 'HEAD')) {
+        const fileName = decodeURIComponent(path.slice('/v1/rpc/images/'.length))
+        const img = await store.getRpcImage(fileName)
+        if (!img) {
+          return sendJson(res, 404, { ok: false, error: 'Imagem RPC não encontrada.' })
+        }
+        res.writeHead(200, {
+          'Content-Type': img.mimeType,
+          'Content-Length': String(img.buffer.length),
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+        })
+        if (method === 'HEAD') {
+          res.end()
+        } else {
+          res.end(img.buffer)
+        }
+        return
+      }
+
       const ipRate = ipLimiter.check(`ip:${ip}`)
       if (!ipRate.allowed) {
         return sendJson(res, 429, {
@@ -195,14 +217,46 @@ export function createAuthHttpHandler({ store, persistMailConfig, updateConfig =
         })
       }
 
-      const body = method === 'GET' ? {} : await readJsonBody(req)
+      const bodyLimit = path === '/v1/rpc/images' && method === 'POST' ? MAX_RPC_IMAGE_BODY_BYTES : MAX_BODY_BYTES
+      const body = method === 'GET' || method === 'HEAD' ? {} : await readJsonBody(req, bodyLimit)
       const hwidHeader = String(req.headers['x-echo-hwid'] || body.hwidHash || '').trim()
 
+      if (path === '/v1/rpc/images' && method === 'POST') {
+        const sens = sensitiveLimiter.check(`rpcimg:${ip}`, 15)
+        if (!sens.allowed) {
+          return sendJson(res, 429, {
+            ok: false,
+            retryAfterSeconds: sens.retryAfterSec,
+            error: `Aguarde ${sens.retryAfterSec}s antes de enviar outra imagem.`,
+          })
+        }
+        const result = await store.saveRpcImage({
+          sessionToken: getBearerOrHeaderToken(req, body),
+          hwidHash: body.hwidHash || hwidHeader,
+          dataBase64: body.dataBase64,
+        })
+        if (!result.ok) {
+          return sendJson(res, result.status || 400, result)
+        }
+        const origin = resolveRequestOrigin(req, updateConfig?.publicBaseUrl)
+        return sendJson(res, 201, {
+          ok: true,
+          id: result.id,
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          bytes: result.bytes,
+          url: `${origin}/v1/rpc/images/${encodeURIComponent(result.fileName)}`,
+        })
+      }
+
       if (path === '/v1/auth/status' && method === 'GET') {
+        const mailSummary = store.mailer.getSafeSummary()
         return sendJson(res, 200, {
           ok: true,
           hasOwner: store.hasOwnerAccount(),
-          mailConfigured: store.mailer.getSafeSummary().configured,
+          mailConfigured: mailSummary.configured,
+          welcomeOnly: Boolean(mailSummary.welcomeOnly),
+          requiresEmailCode: Boolean(mailSummary.configured && !mailSummary.welcomeOnly),
         })
       }
 
@@ -332,8 +386,20 @@ export function createAuthHttpHandler({ store, persistMailConfig, updateConfig =
           newUid: body.newUid,
           newUsername: body.newUsername,
           newRole: body.newRole,
+          newRoles: body.newRoles,
           swapIfTaken: body.swapIfTaken !== false,
           revokeHwid: Boolean(body.revokeHwid),
+        })
+        return sendJson(res, result.status || 200, result)
+      }
+
+      if (path === '/v1/admin/users/bulk-roles' && method === 'POST') {
+        const result = await store.bulkUpdateRoles({
+          sessionToken,
+          hwidHash: hwidHeader,
+          targetUids: body.targetUids,
+          roles: body.roles,
+          mode: body.mode,
         })
         return sendJson(res, result.status || 200, result)
       }

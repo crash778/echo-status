@@ -1999,14 +1999,19 @@ namespace DiscordLyricsStatus
                 });
 
                 Chat.SetTranslator(Translator);
-                bool bootAutoOk = false;
-                if (!AuthGate.IsAuthenticated && AuthGate.HasRememberedSession())
-                {
-                    try { bootAutoOk = AuthGate.TryAutoLoginAsync().GetAwaiter().GetResult().Authenticated; } catch { }
-                }
-                if (bootAutoOk || AuthGate.IsAuthenticated)
+                if (AuthGate.IsAuthenticated)
                 {
                     ActivateAuthenticatedGuiSession();
+                }
+                else if (AuthGate.HasRememberedSession())
+                {
+                    Task ignoredAutoTask = AuthGate.EnsureAutoLoginAttemptedAsync().ContinueWith(delegate(Task<AuthResult> t)
+                    {
+                        if (!t.IsFaulted && t.Result != null && t.Result.Authenticated)
+                        {
+                            ActivateAuthenticatedGuiSession();
+                        }
+                    });
                 }
 
                 Task pollTask = Task.Run(new Func<Task>(PollLoopAsync));
